@@ -1,3 +1,4 @@
+import {spawnPromptCli} from "./cli-launch.mjs";
 import { validateProvider, listModels } from "./providers.mjs";
 import { localModels, modelOptionsFor, publishedModels } from "./model-catalog.mjs";
 import http from "node:http";
@@ -5,6 +6,7 @@ import { mkdir, readFile, writeFile, appendFile, stat, rename, lstat, realpath, 
 import { existsSync, realpathSync } from "node:fs";
 import { spawn, execFile } from "node:child_process";
 import path from "node:path";
+import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import crypto from "node:crypto";
 import { isDeepStrictEqual, promisify } from "node:util";
@@ -56,10 +58,10 @@ const planningOptions = {
 };
 const baseModelOptions = { ...modelOptions, ...planningOptions };
 // Isolated test servers use their own catalogs and never contact providers.
-const catalogHome = process.env.ACC_DATA_DIR ? dataDir : process.env.HOME;
+const catalogHome = process.env.ACC_ISOLATED === "1" ? dataDir : homedir();
 let catalog = await localModels(catalogHome);
 let releases = { status: "pending", names: [] };
-if (!process.env.ACC_DATA_DIR || process.env.ACC_CHECK_RELEASES === "1") {
+if (process.env.ACC_ISOLATED !== "1" || process.env.ACC_CHECK_RELEASES === "1") {
   void publishedModels().then(names => {
     releases = { names, status: names.length ? "ok" : "unavailable", checkedAt: new Date().toISOString() };
   });
@@ -83,8 +85,8 @@ function onPath(name) {
     .map(dir => path.join(dir, name)).find(file => existsSync(file));
 }
 const codexBin = process.env.CODEX_BIN || onPath(process.platform === "win32" ? "codex.cmd" : "codex") || onPath("codex") || "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex";
-const claudeBin = process.env.CLAUDE_BIN || onPath(process.platform === "win32" ? "claude.exe" : "claude") || onPath("claude") || path.join(process.env.HOME || "", ".local/bin/claude");
-const deepseekCodexHome = path.join(process.env.HOME || "", ".agent-control-center/deepseek-codex");
+const claudeBin = process.env.CLAUDE_BIN || onPath(process.platform === "win32" ? "claude.exe" : "claude") || onPath("claude.cmd") || onPath("claude") || path.join(homedir(), ".local/bin/claude");
+const deepseekCodexHome = path.join(homedir(), ".agent-control-center/deepseek-codex");
 // Planning/advisory calls can take longer than ordinary chat replies because
 // they include project memory and the current plan. Keep a generous bound so
 // a slow but healthy model call is not killed after two minutes.
@@ -408,7 +410,11 @@ function processIsAlive(pid) {
 }
 function signalRunGroup(child, signal) {
   if (!child?.pid) return false;
-  try { process.kill(process.platform === "win32" ? child.pid : -child.pid, signal); return true; }
+  if(process.platform === "win32") {
+    const killer=spawn("taskkill",["/PID",String(child.pid),"/T","/F"],{windowsHide:true,stdio:"ignore"});
+    killer.on("error",()=>{}); return true;
+  }
+  try { process.kill(-child.pid, signal); return true; }
   catch (error) {
     if (error.code !== "ESRCH") {
       try { child.kill(signal); return true; } catch {}
@@ -1085,7 +1091,7 @@ async function askAdvisor(task, model, message, onUpdate = () => {}, onChild = (
   const prompt = advisorPrompt(task, model, message, maxWords, isConsultation);
   const {bin,args,name,effort} = advisorCommand(task, model, prompt);
   return await new Promise((resolve,reject) => {
-    const child = spawn(bin,args,{cwd:task.projectPath,env:process.env,stdio:["ignore","pipe","pipe"]});
+    const child = spawnPromptCli(bin,args,{cwd:task.projectPath,env:process.env,stdio:["ignore","pipe","pipe"]});
     onChild(child);
     let stdout="", stderr="", buffer="", answer="", ended=false;
     let resultError;
@@ -1168,7 +1174,7 @@ async function startLegacyRun(task, stage) {
   const runDirectory = path.join(dataDir, "runs", task.id);
   await mkdir(runDirectory, { recursive: true });
   const traceFile = path.join(runDirectory, `${runId}.jsonl`);
-  const child = spawn(bin, args, { cwd: task.projectPath, env: env || process.env, stdio: ["ignore", "pipe", "pipe"], detached: true });
+  const child = spawnPromptCli(bin, args, { cwd: task.projectPath, env: env || process.env, stdio: ["ignore", "pipe", "pipe"], detached: true });
   child.runId = runId;
   child.traceFile = traceFile;
   child.stage = stage;
@@ -2300,3 +2306,13 @@ const server = http.createServer(async (req, res) => {
   }
 });
 server.listen(port, "127.0.0.1", () => { console.log(`Agent service • http://127.0.0.1:${port}`); process.send?.("listening"); });
+
+// Stop detached agent groups when the supervised service shuts down.
+let shuttingDown=false;
+for(const signal of ["SIGTERM","SIGINT"]) process.on(signal,()=>{
+  if(shuttingDown)return; shuttingDown=true;
+  for(const advisor of advisorRuns.values()){advisor.controller?.abort();advisor.child?.kill("SIGTERM");}
+  for(const child of runners.values())signalRunGroup(child,"SIGTERM");
+  server.close();
+  setTimeout(()=>{for(const child of runners.values())signalRunGroup(child,"SIGKILL");process.exit(0);},3500).unref();
+});

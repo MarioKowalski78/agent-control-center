@@ -35,7 +35,7 @@ test("usage snapshots share account windows, keep unknown values and expire afte
   assert.deepEqual((await usage.read()).claude, []);
 });
 
-test("Codex usage uses only the read-only app-server RPC", async () => {
+test("Codex usage uses only the read-only app-server RPC", {skip:process.platform==="win32" && "POSIX executable fixture"}, async () => {
   const temp = await mkdtemp(path.join(tmpdir(), "acc-usage-"));
   try {
     const cli = path.join(temp, "codex");

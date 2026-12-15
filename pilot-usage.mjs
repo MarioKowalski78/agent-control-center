@@ -1,3 +1,4 @@
+import {spawnCli} from "./cli-launch.mjs";
 import { execFile, spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
@@ -38,7 +39,7 @@ export function codexUsageWindows(response, now = Date.now()) {
 
 export function readCodexRateLimits(bin, env) {
   return new Promise(resolve => {
-    const child = spawn(bin, ["app-server", "--listen", "stdio://"], { env, stdio: ["pipe", "pipe", "ignore"] });
+    const child = spawnCli(bin, ["app-server", "--listen", "stdio://"], { env, stdio: ["pipe", "pipe", "ignore"] });
     const output = createInterface({ input: child.stdout });
     let completed = false;
     function finish(value) {

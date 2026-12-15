@@ -1,6 +1,6 @@
 # Agent Control Center
 
-**Two providers, four roles, independent review.** A local macOS workbench for coding with Codex CLI and Claude Code. The interface shows who is working, what is waiting and which review is still open.
+**Two providers, four roles, independent review.** A local desktop workbench for Windows, Linux and macOS for coding with Codex CLI and Claude Code. The interface shows who is working, what is waiting and which review is still open.
 
 [Deutsch](README.de.md) · [How to compare two and four roles](docs/comparison.md) · [MIT](LICENSE)
 
@@ -27,7 +27,7 @@ These are four logical roles using two local CLIs. The orbits visualize role act
 
 ## Run the full workbench
 
-Use a trusted macOS machine with Git, Node.js 22 or newer and npm. The published source was tested with Node.js 26. For real model work install and sign in to both Codex CLI and Claude Code with your own compatible subscriptions. Check that `codex` and `claude` are on PATH or set `CODEX_BIN` and `CLAUDE_BIN` to absolute executable paths. Available models and CLI flags vary by account and version.
+For source development use Git, Node.js 22 or newer and npm on Windows, Linux or macOS. The published source was tested with Node.js 26. For real model work install and sign in to both Codex CLI and Claude Code with your own compatible subscriptions. Check that `codex` and `claude` are on PATH or set `CODEX_BIN` and `CLAUDE_BIN` to absolute executable paths. Available models and CLI flags vary by account and version.
 
 ```sh
 npm ci
@@ -35,21 +35,18 @@ npm test
 npm start
 ```
 
-Leave the terminal running. Open [the local controller](http://127.0.0.1:4418/) or build the optional macOS window from a second terminal in the same folder with Xcode Command Line Tools installed.
+For the desktop app, run `npm run desktop`. Build a native installer for your current platform with `npm run pack`. GitHub Actions builds Windows, Linux and macOS packages. Download the matching artifact from a successful Desktop packages run.
 
-```sh
-bash desktop/build.sh
-open "desktop/Agent Control Center.app"
-```
+The app can also run compatible model endpoints configured in Setup. For authenticated endpoints use a dedicated environment variable beginning with `ACC_PROVIDER_` and enter its name in Setup. Install and sign in to the official CLIs separately when using subscription roles.
 
-For a first run, select **Aufgabe vorbereiten**, choose a disposable Git project and start with a small task. Check the models on the planets. A confirmed plan can start implementation automatically. Stop active tasks in the UI before shutting down the services with Ctrl+C. Closing the window alone leaves the services running.
+For a first run, select **Aufgabe vorbereiten**, choose a disposable Git project and start with a small task. Check the models on the planets. A confirmed plan can start implementation automatically. Stop active tasks in the UI before shutting down the services with Ctrl+C. The desktop app stops its supervised services when closed.
 
 ## Data and permissions
 
 * The controller and task service listen on loopback ports 4418 and 4417. Use only on a trusted, single-user machine. Do not expose them through a public proxy.
 * In live mode the CLIs can send prompts, file content and project context to their providers and consume quota. Implementation can write files and run commands. Work in a clean checkout, keep secrets out of scope and review changes before merging.
 * Tasks, logs, settings and queue state stay in the ignored `data/` folder. The agent can write notes under `Agenten-Vermerke/` in the selected project. Review logs before sharing. The service reads local model catalogs and checks Anthropic's public model announcements at startup.
-* No personal accounts, project-specific permissions, deployments or prior task history are supplied. The orbital artwork uses procedural textures. No proprietary model or CLI is bundled.
+* No personal accounts, project-specific permissions, deployments or prior task history are supplied. The orbital view uses planetary image textures and WebGL shaders. No proprietary model or CLI is bundled.
 
 ## Development
 

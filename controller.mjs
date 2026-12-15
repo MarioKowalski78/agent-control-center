@@ -11,7 +11,7 @@ const root=path.dirname(fileURLToPath(import.meta.url));
 const port=Number(process.env.ACC_CONTROLLER_PORT || 4418);
 const upstream=process.env.ACC_UPSTREAM || 'http://127.0.0.1:4417';
 const store=path.join(process.env.ACC_CONTROLLER_DATA || path.join(root,'data','controller'),'queue.json');
-const tests=createDockerTests({root,dataDir:path.join(root,'data')});
+const tests=createDockerTests({root,dataDir:process.env.ACC_DATA_DIR || path.join(root,'data')});
 let toolRunning=false;
 const machine=createMachine({initial:'waiting',states:{
   waiting:{on:{START:'running',CANCEL:'cancelled'}},
@@ -48,7 +48,7 @@ async function api(url,body){
 async function tick(){
  if(busy)return; busy=true;
  try{
-  const activityFile=path.join(root,'data','tool-activity.jsonl');
+  const activityFile=path.join(process.env.ACC_DATA_DIR || path.join(root,'data'),'tool-activity.jsonl');
   try{
    const handle=await fs.open(activityFile,'r');
    try{
@@ -136,7 +136,7 @@ const server=http.createServer(async(req,res)=>{
    const names=task?Object.keys(await tests.commandsFor(task.projectPath,task)):[];
    return json(res,200,{names});
   }
-  if(u.pathname==='/controller/state')return json(res,200,{jobs,events,sequence:seq,boot});
+  if(u.pathname==='/controller/state')return json(res,200,{jobs,events,sequence:seq,boot,instanceId:process.env.ACC_INSTANCE_ID || null});
   if(u.pathname==='/controller/events'){
    res.writeHead(200,{'content-type':'text/event-stream','cache-control':'no-cache','connection':'keep-alive'});
    let last=Number(req.headers['last-event-id']||0);

@@ -30,34 +30,33 @@
     "productName": "Agent Control Center",
     "asar": false,
     "files": [
-      "**/*",
-      "!test/**",
-      "!docs/**",
-      "!Demo.html",
-      "!demo/**",
-      "!desktop/*.swift",
-      "!desktop/*.sh",
-      "!*.md",
-      "!tools/**",
+      "*.mjs",
+      "controller-ui.js",
+      "desktop/electron.cjs",
+      "public/**/*",
+      "node_modules/**/*",
       "tools/claude-usage.py",
       "tools/source-checksum.mjs"
     ],
     "win": {
       "target": [
         "nsis"
-      ]
+      ],
+      "icon": "desktop/icon.png"
     },
     "linux": {
       "target": [
         "AppImage"
       ],
-      "category": "Development"
+      "category": "Development",
+      "icon": "desktop/icon.png"
     },
     "mac": {
       "target": [
         "dmg"
       ],
-      "category": "public.app-category.developer-tools"
+      "category": "public.app-category.developer-tools",
+      "icon": "desktop/Agent-Control-Center.icns"
     }
   }
 }

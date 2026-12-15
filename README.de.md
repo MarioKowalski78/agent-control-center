@@ -10,32 +10,27 @@ Auf GitHub **Code → Download ZIP** wählen, die Datei entpacken und **Demo.htm
 
 Die englische Demo simuliert den Ablauf offline. Sie benötigt weder Abos noch Zugangsdaten, Modellaufrufe oder einen Projektordner. Die Animation braucht einen aktuellen Browser mit WebGL 2.
 
-## Echte Aufgaben auf dem Mac
+## Desktop-App und Quellcode
 
-Der vollständige Leitstand ist deutschsprachig. Du brauchst Git, Node.js ab Version 22 mit npm sowie für echte Modellarbeit eigene kompatible Abos und angemeldete Installationen von Codex CLI und Claude Code. Die Programme werden im PATH gesucht. Alternativ kannst du die absoluten Pfade in CODEX_BIN und CLAUDE_BIN angeben.
+Unter **Actions → Desktop packages** kannst du die Pakete eines erfolgreichen Laufs herunterladen. Windows verwendet den NSIS-Installer, Linux das AppImage und macOS das DMG. Die Pakete sind derzeit nicht signiert.
 
-Im entpackten Ordner ausführen und das Terminal offen lassen.
+Für den Start aus dem Quellcode brauchst du Node.js ab 22 und npm.
 
 ```sh
 npm ci
 npm test
-npm start
+npm run desktop
 ```
 
-Öffne den [lokalen Leitstand](http://127.0.0.1:4418/). Für das zusätzliche Mac-Fenster benötigst du die Xcode Command Line Tools. Öffne ein zweites Terminal im gleichen Ordner und führe diese Befehle aus.
+Mit `npm run pack` baust du das Paket für dein aktuelles Betriebssystem. Für echte Modellarbeit installierst und anmeldest du Codex CLI und Claude Code separat. In Setup lassen sich auch kompatible Modell-Endpunkte einrichten. Für deren Schlüssel verwende eine eigene Umgebungsvariable mit dem Präfix `ACC_PROVIDER_` und trage nur ihren Namen ein.
 
-```sh
-bash desktop/build.sh
-open "desktop/Agent Control Center.app"
-```
-
-Wähle für den Einstieg unter **Aufgabe vorbereiten** eine entbehrliche Git-Arbeitskopie. Prüfe die Modellwahl über die Planeten. Nach der Planbestätigung kann die schreibende Rolle automatisch beginnen. Beende laufende Aufgaben über die Oberfläche, bevor du die Dienste mit Ctrl+C stoppst. Das Schließen des Fensters lässt die Dienste weiterlaufen.
+Wähle für den Einstieg unter **Aufgabe vorbereiten** eine entbehrliche Git-Arbeitskopie. Die Desktop-App beendet ihre überwachten Dienste beim Schließen.
 
 ## Was du vor dem ersten echten Auftrag wissen solltest
 
 - Verwende den Leitstand auf einem vertrauenswürdigen Einzelplatzrechner. Die lokalen Ports 4417 und 4418 gehören nicht ins öffentliche Netz.
 - Modellaufrufe können Projektinhalte an die jeweiligen Anbieter übertragen und Kontingent verbrauchen. Schreibende Rollen können Dateien ändern und Befehle starten. Verwende Projekte ohne Geheimnisse und prüfe den Diff.
-- Aufgaben, Einstellungen, Warteschlange und Protokolle liegen unter `data/`. Im gewählten Projekt kann der Agent Vermerke unter `Agenten-Vermerke/` anlegen. Prüfe Protokolle vor der Weitergabe.
+- Die Desktop-App speichert Aufgaben, Einstellungen, Warteschlange und Protokolle im Benutzerverzeichnis der App. Beim Start aus dem Quellcode liegen sie unter `data/`. Im gewählten Projekt kann der Agent Vermerke unter `Agenten-Vermerke/` anlegen. Prüfe Protokolle vor der Weitergabe.
 - Das Paket enthält keine privaten Projektfreigaben, Konten oder Auftragsverläufe. Die Planetenoberflächen werden im Code erzeugt. Die Modellverfügbarkeit hängt vom eigenen Konto und der installierten CLI ab.
 
 Das Projekt ist experimentell. [Der Vergleichsplan](docs/comparison.md) beschreibt, wie sich der Nutzen gegenüber zwei Rollen prüfen lässt. [Technik und Tests](README.md) · [MIT-Lizenz](LICENSE) · [Three.js-Lizenz](public/vendor/three-LICENSE)

@@ -8,7 +8,7 @@ export function validateProvider(input) {
   if((url.protocol!=='https:' && !(local && url.protocol==='http:')) ||
     url.username || url.password || url.search || url.hash ||
     typeof model!=='string' || !model.trim() || model.length>200 ||
-    !/^(?:[A-Z_][A-Z_0-9]*)?$/.test(keyEnv)) throw Error('Ungültige Anbieter-Konfiguration.');
+    !/^(?:ACC_PROVIDER_[A-Z0-9_]+)?$/.test(keyEnv)) throw Error('Ungültige Anbieter-Konfiguration.');
   return {baseUrl:url.href.replace(/\/$/,''),model:model.trim(),keyEnv};
 }
 
@@ -50,7 +50,7 @@ export async function providerTransport(config,phase,prompt,{cwd,signal,onActivi
     const res=await fetch(p.baseUrl+'/chat/completions',{method:'POST',signal,redirect:'error',
       headers:{'Content-Type':'application/json',...(key?{Authorization:'Bearer '+key}:{})},
       body:JSON.stringify({model:p.model,messages,tools})});
-    if(!res.ok) throw Error('Modellaufruf fehlgeschlagen: HTTP '+res.status);
+    if(!res.ok) { const error=Error('Modellaufruf fehlgeschlagen: HTTP '+res.status); if(res.status===429) error.kind='limit'; throw error; }
     const message=(await res.json()).choices?.[0]?.message;
     if(!message) throw Error('Ungültige Modellantwort.');
     if(!message.tool_calls?.length) return message.content||'';
@@ -59,9 +59,10 @@ export async function providerTransport(config,phase,prompt,{cwd,signal,onActivi
       let output;
       try {
         const args=JSON.parse(call.function.arguments);
-        const file=await resolve(args.file);
         const name=call.function.name;
-        onActivity?.(name);
+        if(name==='write_file' && /(?:^|[\\/])(?:AGENTS\.md|CLAUDE\.md|\.github|\.husky|package\.json)(?:[\\/]|$)/i.test(args.file)) throw Error('Geschützte Projektdatei.');
+        const file=await resolve(args.file);
+        onActivity?.({tool:name,status:'running'});
         if(name==='read_file') output=(await readFile(file,'utf8')).slice(0,60000);
         else if(name==='list_dir') output=JSON.stringify((await readdir(file)).filter(x=>x!=='.git'&&!x.startsWith('.env')));
         else if(name==='write_file' && phase==='implementation' && typeof args.content==='string' && args.content.length<500000) {

@@ -1,4 +1,9 @@
-import test from "node:test";
+import nodeTest from "node:test";
+// These integration fixtures require POSIX executables, modes or archive semantics.
+const test = (name, options, fn) => {
+  if (typeof options === "function") { fn=options; options={}; }
+  return nodeTest(name, {...options, ...(process.platform === "win32" ? {skip:"POSIX integration fixture"} : {})}, fn);
+};
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";

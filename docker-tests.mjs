@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { tmpdir, homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -22,7 +22,7 @@ function projectTestCommands({ packageText, isAgent }) {
 }
 
 export function createDockerTests({ root, dataDir, dockerCommand, execCommand = exec }) {
-  const desktopCli = path.join(process.env.HOME || "", ".docker", "bin", "docker");
+  const desktopCli = path.join(homedir(), ".docker", "bin", "docker");
   const docker = dockerCommand || (existsSync(desktopCli) ? desktopCli : "docker");
 
   async function localContext(signal) {

@@ -10,6 +10,8 @@ import path from 'node:path';
 test('reject unsafe endpoint and file traversal',async()=>{
   assert.throws(()=>validateProvider({baseUrl:'http://example.com/v1',model:'x'}));
   assert.throws(()=>validateProvider({baseUrl:'https://user:pass@example.com',model:'x'}));
+  assert.throws(()=>validateProvider({baseUrl:'https://example.com',model:'x',keyEnv:'GITHUB_TOKEN'}));
+  assert.equal(validateProvider({baseUrl:'https://example.com',model:'x',keyEnv:'ACC_PROVIDER_TEST'}).keyEnv,'ACC_PROVIDER_TEST');
 });
 test('compatible provider lists models and edits only within project',async()=>{
   const dir=await mkdtemp(path.join(tmpdir(),'acc-provider-'));

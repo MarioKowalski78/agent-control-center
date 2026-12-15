@@ -2,16 +2,19 @@ const {app, BrowserWindow, dialog, shell} = require('electron');
 const {spawn} = require('node:child_process');
 const path = require('node:path');
 let service, window;
+const instanceId=require('node:crypto').randomUUID();
+if(!app.requestSingleInstanceLock()){app.quit();} else app.on('second-instance',()=>{if(window){if(window.isMinimized())window.restore();window.focus();}});
 app.whenReady().then(async()=>{
+  if(!app.hasSingleInstanceLock())return;
   const root = app.isPackaged ? path.join(process.resourcesPath,'app') : path.resolve(__dirname,'..');
   service = spawn(process.execPath,[path.join(root,'start.mjs')],{
-    cwd:root,env:{...process.env,ELECTRON_RUN_AS_NODE:'1',ACC_DATA_DIR:path.join(app.getPath('userData'),'data'),
+    cwd:root,env:{...process.env,ELECTRON_RUN_AS_NODE:'1',ACC_INSTANCE_ID:instanceId,PORT:'4417',ACC_CONTROLLER_PORT:'4418',ACC_DATA_DIR:path.join(app.getPath('userData'),'data'),
       ACC_CONTROLLER_DATA:path.join(app.getPath('userData'),'controller')},stdio:'inherit',windowsHide:true
   });
   const url='http://127.0.0.1:4418/';
   let ready=false;
   for(let i=0;i<100;i++){
-    try {const r=await fetch(url+'controller/state'); if(r.ok){ready=true;break;}}catch{}
+    try {const r=await fetch(url+'controller/state'); if(r.ok && (await r.json()).instanceId===instanceId){ready=true;break;}}catch{}
     if(service.exitCode!==null) break;
     await new Promise(r=>setTimeout(r,200));
   }

@@ -1,3 +1,4 @@
+import {execCli, spawnPromptCli} from "./cli-launch.mjs";
 import { providerTransport } from "./providers.mjs";
 import { execFile, spawn } from "node:child_process";
 import { createMachine, createActor } from "xstate";
@@ -116,7 +117,7 @@ async function ensureSubscription(cli, openai, env, signal) {
   let subscribed = false;
   try {
     const args = openai ? ["login", "status"] : ["auth", "status"];
-    const { stdout, stderr } = await execFileAsync(cli.bin, args, { env, signal, timeout: 8000, maxBuffer: 32_768 });
+    const { stdout, stderr } = await execCli(cli.bin, args, { env, signal, timeout: 8000, maxBuffer: 32_768 });
     if (openai) subscribed = /^Logged in using ChatGPT\s*$/m.test(stdout + "\n" + stderr);
     else {
       const status = JSON.parse(stdout);
@@ -189,10 +190,11 @@ export async function pilotTransport(actor, phase, prompt, { coding, signal, onC
         "--verbose", "--output-format", "stream-json", "--", prompt];
   signal.throwIfAborted();
   return new Promise((resolve, reject) => {
-    const child = spawn(cli.bin, args, { cwd: cli.cwd, env: childEnv, detached: process.platform !== "win32", stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawnPromptCli(cli.bin, args, { cwd: cli.cwd, env: childEnv, detached: process.platform !== "win32", stdio: ["ignore", "pipe", "pipe"] });
     const processSignal = name => {
       if (!child.pid) return;
-      try { process.kill(process.platform === "win32" ? child.pid : -child.pid, name); } catch { /* The process may already have exited. */ }
+      if(process.platform === "win32"){ const killer=spawn("taskkill",["/PID",String(child.pid),"/T","/F"],{windowsHide:true,stdio:"ignore"});killer.on("error",()=>{});return; }
+      try { process.kill(-child.pid, name); } catch { /* The process may already have exited. */ }
     };
     let killTimer;
     const stop = () => {

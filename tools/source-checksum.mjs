@@ -17,7 +17,7 @@ export async function checksumProject(projectPath) {
     const destination = path.join(folder, "project");
     await packSource(source, archive, { isAgent });
     await mkdir(destination);
-    await exec("tar", ["--no-same-owner", "-p", ...(process.platform === "darwin" ? [] : ["--warning=no-unknown-keyword"]),
+    await exec("tar", ["--no-same-owner", "-p", ...(process.platform !== "linux" ? [] : ["--warning=no-unknown-keyword"]),
       "-C", destination, "-xf", archive], { timeout: 60_000 });
     return await normalizeAndHash(destination);
   } finally {
