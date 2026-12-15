@@ -766,7 +766,7 @@ test("a chat reply preserves a concurrent resume and the run preserves the chat"
   assert.equal(finished.reports.length, 1);
 });
 
-test("a pending native folder picker does not block Clear or recreate a task", async t => {
+test("a pending native folder picker does not block Clear or recreate a task", { skip: process.platform !== "darwin" && "the native folder picker exists only on macOS" }, async t => {
   const { request, reached, release, readTasks, dataDir } = await startRaceServer(t);
   const picker = request("select-folder", {});
   await reached("picker");
@@ -774,6 +774,11 @@ test("a pending native folder picker does not block Clear or recreate a task", a
   await release("picker");
   assert.deepEqual(await (await picker).json(), { path: dataDir });
   assert.deepEqual(await readTasks(), []);
+});
+
+test("outside macOS the folder picker returns a manual path request at once", { skip: process.platform === "darwin" && "macOS uses the native picker" }, async t => {
+  const { request } = await startRaceServer(t);
+  assert.deepEqual(await (await request("select-folder", {})).json(), { manual: true });
 });
 
 test("Clear waits for a final report and rechecks for a model started during finalization", async t => {

@@ -25,4 +25,9 @@ app.whenReady().then(async()=>{
   window.loadURL(url);
 });
 app.on('window-all-closed',()=>app.quit());
-app.on('before-quit',()=>service?.kill());
+app.on('before-quit',()=>{
+  if(!service || service.exitCode!==null) return;
+  // Windows kill() ends only the launcher; taskkill /T also ends the service and controller children.
+  if(process.platform==='win32') spawn('taskkill',['/pid',String(service.pid),'/T','/F'],{windowsHide:true,stdio:'ignore'});
+  else service.kill('SIGTERM');
+});

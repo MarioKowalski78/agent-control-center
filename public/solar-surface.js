@@ -1,4 +1,3 @@
-import { texture } from './worlds.js';
 const worlds = {
   sun: { file: 'sun', seconds: 55, initial: .47, latitude: 8, solar: true },
   moon: { file: 'moon', seconds: 46, initial: .48, latitude: 10, singleLayer: true },
@@ -20,7 +19,17 @@ let lastFrame = -Infinity;
 function loadSource(world) {
   let promise = sources.get(world.file);
   if (!promise) {
-    promise = Promise.resolve().then(() => texture(world.file));
+    promise = (async () => {
+      const photo = new Image();
+      photo.src = `/assets/map-${world.file}.jpg`;
+      await photo.decode();
+      const map = document.createElement('canvas');
+      map.width = photo.naturalWidth;
+      map.height = photo.naturalHeight;
+      const ctx = map.getContext('2d', { willReadFrequently: true });
+      ctx.drawImage(photo, 0, 0);
+      return { data: ctx.getImageData(0, 0, map.width, map.height).data, width: map.width, height: map.height };
+    })();
     sources.set(world.file, promise);
   }
   return promise;
@@ -119,6 +128,6 @@ export function mountRotatingSurfaces(panel, moon) {
       drawWorld(scene, reducedMotion.matches ? 0 : (performance.now() - spinStart) / 1000);
       body.classList.add('is-rotating');
       requestTick();
-    }).catch(() => { /* The CSS fallback remains visible. */ });
+    }).catch(() => { /* The original planet image remains visible. */ });
   }
 }
