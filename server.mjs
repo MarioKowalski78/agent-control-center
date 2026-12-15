@@ -43,7 +43,7 @@ const RUN_IDLE_NOTICE_MS = 5 * 60_000;
 const MAX_AUTO_RECOVERIES_PER_STAGE = 1;
 const modelOptions = {
   codexModel: ["gpt-6-luna","gpt-6.1-terra","gpt-6.2-sol","gpt-6.2-astra"],
-  codexEffort: ["medium","low","high"],
+  codexEffort: ["low","medium","high"],
   claudeModel: ["sonnet","claude-haiku-5-5","opus"],
   claudeEffort: ["medium","low","high"],
   deepseekEffort: ["high","low","max"]

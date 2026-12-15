@@ -32,13 +32,14 @@
     "files": [
       "**/*",
       "!test/**",
-      "!tools/**",
       "!docs/**",
       "!Demo.html",
       "!demo/**",
       "!desktop/*.swift",
       "!desktop/*.sh",
-      "!*.md"
+      "!*.md",
+      "!tools/**",
+      "tools/claude-usage.py"
     ],
     "win": {
       "target": [
