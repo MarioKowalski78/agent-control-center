@@ -187,10 +187,10 @@ export async function pilotTransport(actor, phase, prompt, { coding, signal, onC
         "--verbose", "--output-format", "stream-json", "--", prompt];
   signal.throwIfAborted();
   return new Promise((resolve, reject) => {
-    const child = spawn(cli.bin, args, { cwd: cli.cwd, env: childEnv, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(cli.bin, args, { cwd: cli.cwd, env: childEnv, detached: process.platform !== "win32", stdio: ["ignore", "pipe", "pipe"] });
     const processSignal = name => {
       if (!child.pid) return;
-      try { process.kill(-child.pid, name); } catch { /* The process may already have exited. */ }
+      try { process.kill(process.platform === "win32" ? child.pid : -child.pid, name); } catch { /* The process may already have exited. */ }
     };
     let killTimer;
     const stop = () => {

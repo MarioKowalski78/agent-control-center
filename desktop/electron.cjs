@@ -1,0 +1,28 @@
+const {app, BrowserWindow, dialog, shell} = require('electron');
+const {spawn} = require('node:child_process');
+const path = require('node:path');
+let service, window;
+app.whenReady().then(async()=>{
+  const root = app.isPackaged ? path.join(process.resourcesPath,'app') : path.resolve(__dirname,'..');
+  service = spawn(process.execPath,[path.join(root,'start.mjs')],{
+    cwd:root,env:{...process.env,ELECTRON_RUN_AS_NODE:'1',ACC_DATA_DIR:path.join(app.getPath('userData'),'data'),
+      ACC_CONTROLLER_DATA:path.join(app.getPath('userData'),'controller')},stdio:'inherit',windowsHide:true
+  });
+  const url='http://127.0.0.1:4418/';
+  let ready=false;
+  for(let i=0;i<100;i++){
+    try {const r=await fetch(url+'controller/state'); if(r.ok){ready=true;break;}}catch{}
+    if(service.exitCode!==null) break;
+    await new Promise(r=>setTimeout(r,200));
+  }
+  if(!ready){dialog.showErrorBox('Agent Control Center','Der lokale Dienst konnte nicht starten. Prüfe, ob Port 4418 frei ist.');app.quit();return;}
+  window=new BrowserWindow({width:1400,height:950,webPreferences:{nodeIntegration:false,contextIsolation:true,sandbox:true}});
+  window.webContents.setWindowOpenHandler(({url:target})=>{
+    if(/^https:\/\//.test(target)) shell.openExternal(target);
+    return {action:'deny'};
+  });
+  window.webContents.on('will-navigate',(event,target)=>{if(!target.startsWith(url))event.preventDefault();});
+  window.loadURL(url);
+});
+app.on('window-all-closed',()=>app.quit());
+app.on('before-quit',()=>service?.kill());

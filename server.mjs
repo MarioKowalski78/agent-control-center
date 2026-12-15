@@ -78,8 +78,8 @@ function onPath(name) {
   return (process.env.PATH || "").split(path.delimiter).filter(path.isAbsolute)
     .map(dir => path.join(dir, name)).find(file => existsSync(file));
 }
-const codexBin = process.env.CODEX_BIN || onPath("codex") || "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex";
-const claudeBin = process.env.CLAUDE_BIN || onPath("claude") || path.join(process.env.HOME || "", ".local/bin/claude");
+const codexBin = process.env.CODEX_BIN || onPath(process.platform === "win32" ? "codex.cmd" : "codex") || onPath("codex") || "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex";
+const claudeBin = process.env.CLAUDE_BIN || onPath(process.platform === "win32" ? "claude.exe" : "claude") || onPath("claude") || path.join(process.env.HOME || "", ".local/bin/claude");
 const deepseekCodexHome = path.join(process.env.HOME || "", ".agent-control-center/deepseek-codex");
 // Planning/advisory calls can take longer than ordinary chat replies because
 // they include project memory and the current plan. Keep a generous bound so
@@ -404,7 +404,7 @@ function processIsAlive(pid) {
 }
 function signalRunGroup(child, signal) {
   if (!child?.pid) return false;
-  try { process.kill(-child.pid, signal); return true; }
+  try { process.kill(process.platform === "win32" ? child.pid : -child.pid, signal); return true; }
   catch (error) {
     if (error.code !== "ESRCH") {
       try { child.kill(signal); return true; } catch {}
@@ -419,6 +419,7 @@ async function waitForProcessExit(pid, timeoutMs) {
 }
 async function isExpectedAgentProcess(pid, executable) {
   if (!pid || !executable || !processIsAlive(pid)) return false;
+  if (process.platform === "win32") return false;
   try {
     const { stdout } = await execFileAsync("/bin/ps", ["-p", String(pid), "-o", "command="], { encoding: "utf8", timeout: 3000, maxBuffer: 8192 });
     return stdout.toLowerCase().includes(String(executable).toLowerCase());
@@ -431,6 +432,7 @@ function traceRun(child, event, details = {}) {
 }
 function notifyUser(message) {
   const safe = String(message).replace(/[\r\n\0]/g, " ").replace(/\\/g, "\\\\").replace(/"/g, '\\"').slice(0, 220);
+  if (process.platform !== "darwin") return;
   void execFileAsync("/usr/bin/osascript", ["-e", `display notification "${safe}" with title "Agent Control Center"`], { timeout: 5000 }).catch(error => console.error(`macOS-Hinweis konnte nicht angezeigt werden: ${error.message}`));
 }
 const privateChangePath = /(^|\/)(\.env(?:\.|$)|auth|secrets?)(\/|$)|(?:secret|credential|password|token|private.?key)|\.(?:pem|key|p12|pfx)$/i;
@@ -1542,7 +1544,7 @@ function codingConnections(cwd) {
   };
 }
 function pilotProcessAlive(pid) {
-  try { process.kill(-pid, 0); return true; } catch (error) { return error.code === "EPERM"; }
+  try { process.kill(process.platform === "win32" ? pid : -pid, 0); return true; } catch (error) { return error.code === "EPERM"; }
 }
 const claudeUsageFile = path.join(dataDir, "claude-usage.json");
 const previousClaudeUsage = await readFile(claudeUsageFile, "utf8").then(JSON.parse).catch(() => []);
@@ -1783,6 +1785,7 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, await pilotUsage.read());
     }
     if (url.pathname === "/api/select-folder" && req.method === "POST") {
+      if (process.platform !== "darwin") return send(res, 200, { manual: true });
       const child = spawn("/usr/bin/osascript", ["-e", 'POSIX path of (choose folder with prompt "Projektordner auswählen")'], { stdio: ["ignore", "pipe", "pipe"] });
       let selectedPath = "", pickerError = "";
       child.stdout.setEncoding("utf8"); child.stderr.setEncoding("utf8");

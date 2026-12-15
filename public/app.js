@@ -1766,7 +1766,8 @@ document.querySelector('#chooseFolder').onclick=async event=>{
   button.disabled=true; status.textContent='Ordnerauswahl wird geöffnet …';
   try {
     const result=await request('/api/select-folder',{method:'POST'});
-    if(result.path){document.querySelector('[name="projectPath"]').value=result.path;status.textContent='Ausgewählt: '+result.path;}
+    if(result.manual){document.querySelector('[name=projectPath]').focus();status.textContent='Bitte den vollständigen Ordnerpfad eingeben.';}
+    else if(result.path){document.querySelector('[name="projectPath"]').value=result.path;status.textContent='Ausgewählt: '+result.path;}
     else status.textContent='Keine Auswahl geändert.';
   } catch(error){status.textContent='Ordnerauswahl fehlgeschlagen: '+error.message;}
   finally{button.disabled=false;}

@@ -7,7 +7,9 @@
     "start": "node start.mjs",
     "test": "node --test",
     "server": "node server.mjs",
-    "controller": "node controller.mjs"
+    "controller": "node controller.mjs",
+    "desktop": "electron .",
+    "pack": "electron-builder"
   },
   "dependencies": {
     "@ag-ui/core": "^1.0.5",
@@ -17,5 +19,43 @@
   "license": "MIT",
   "engines": {
     "node": ">=22"
+  },
+  "devDependencies": {
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0"
+  },
+  "main": "desktop/electron.cjs",
+  "build": {
+    "appId": "org.agentcontrolcenter.desktop",
+    "productName": "Agent Control Center",
+    "asar": false,
+    "files": [
+      "**/*",
+      "!test/**",
+      "!tools/**",
+      "!docs/**",
+      "!Demo.html",
+      "!demo/**",
+      "!desktop/*.swift",
+      "!desktop/*.sh",
+      "!*.md"
+    ],
+    "win": {
+      "target": [
+        "nsis"
+      ]
+    },
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
+      "category": "Development"
+    },
+    "mac": {
+      "target": [
+        "dmg"
+      ],
+      "category": "public.app-category.developer-tools"
+    }
   }
 }

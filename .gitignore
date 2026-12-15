@@ -10,3 +10,5 @@ node_modules/
 desktop/.module-cache/
 *.app/
 Agenten-Vermerke/
+
+dist/
