@@ -1,0 +1,20 @@
+<!doctype html><html lang="de"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Modellanbindung</title>
+<link rel="stylesheet" href="/style.css"><body><main style="max-width:680px;margin:3rem auto;padding:1rem">
+<h1>Modellanbindung</h1><p>Wähle für jede Rolle eine CLI-Anmeldung oder einen eigenen OpenAI-kompatiblen Server.</p>
+<form id="config">
+<label>Rolle <select name="role"><option>chatgpt</option><option>claude</option><option>codex</option><option>claude-code</option></select></label>
+<p><label>Server-Basisadresse <input required name="baseUrl" placeholder="http://localhost:11434/v1"></label></p>
+<p><label>Modell-ID <input required name="model" placeholder="Modellname"></label></p>
+<p><label>Name der Umgebungsvariable für API-Schlüssel (optional) <input name="keyEnv" placeholder="MODEL_API_KEY"></label></p>
+<button type="button" id="list">Modelle abfragen</button> <select id="models"><option value="">Modell auswählen</option></select>
+<p><button>Speichern</button> <button type="button" id="reset">CLI verwenden</button></p>
+</form><output id="result"></output><p><a href="/">Zum Leitstand</a></p>
+<script type="module">
+const form=document.querySelector('form'), out=document.querySelector('output'), models=document.querySelector('#models');
+const config=()=>Object.fromEntries(new FormData(form));
+async function post(url,data){const r=await fetch(url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(data)});const j=await r.json();if(!r.ok)throw Error(j.error);return j;}
+form.onsubmit=async e=>{e.preventDefault();try{const {role,...p}=config();await post('/api/providers',{role,config:p});out.textContent='Gespeichert für nächsten Arbeitsschritt.'}catch(e){out.textContent=e.message}};
+document.querySelector('#list').onclick=async()=>{try{const j=await post('/api/provider-models',config());models.replaceChildren(new Option('Modell auswählen',''),...j.models.map(m=>new Option(m,m)));out.textContent=j.models.length+' Modelle gefunden'}catch(e){out.textContent=e.message}};
+models.onchange=()=>{if(models.value)form.elements.model.value=models.value};
+document.querySelector('#reset').onclick=async()=>{try{await post('/api/providers',{role:form.elements.role.value,config:null});out.textContent='CLI ausgewählt'}catch(e){out.textContent=e.message}};
+</script></main></body></html>

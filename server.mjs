@@ -1,3 +1,4 @@
+import { validateProvider, listModels } from "./providers.mjs";
 import { localModels, modelOptionsFor, publishedModels } from "./model-catalog.mjs";
 import http from "node:http";
 import { mkdir, readFile, writeFile, appendFile, stat, rename, lstat, realpath, open, rm, cp } from "node:fs/promises";
@@ -64,6 +65,9 @@ if (!process.env.ACC_DATA_DIR || process.env.ACC_CHECK_RELEASES === "1") {
   });
 } else releases.status = "offline";
 const settingsFile = path.join(dataDir, "models.json");
+const providerFile = path.join(dataDir, "providers.json");
+let providers = {};
+if (existsSync(providerFile)) providers = JSON.parse(await readFile(providerFile,"utf8"));
 const maxAdvisorMessageChars = 20_000;
 const maxAdvisorPromptChars = 60_000;
 const maxApprovedPlanChars = 38_000;
@@ -1537,11 +1541,13 @@ async function checkTaskStatus(task, tasks) {
 function codingConnections(cwd) {
   const codex = { bin: codexBin, model: settings.codexModel, effort: settings.codexEffort, cwd };
   const claudeCode = { bin: claudeBin, model: settings.claudeModel, effort: settings.claudeEffort, cwd, readAboToken: readClaudeAboToken };
-  return {
+  const connections = {
     codex, "claude-code": claudeCode,
     chatgpt: { ...codex, model: settings.chatgptModel || process.env.ACC_CHATGPT_MODEL || codex.model, effort: settings.chatgptEffort || codex.effort },
     claude: { ...claudeCode, model: settings.claudePlanModel || process.env.ACC_CLAUDE_PLAN_MODEL || claudeCode.model, effort: settings.claudePlanEffort || claudeCode.effort }
   };
+  for (const [role, provider] of Object.entries(providers)) if (connections[role]) connections[role].provider = provider;
+  return connections;
 }
 function pilotProcessAlive(pid) {
   try { process.kill(process.platform === "win32" ? pid : -pid, 0); return true; } catch (error) { return error.code === "EPERM"; }
@@ -1753,6 +1759,24 @@ const server = http.createServer(async (req, res) => {
         tasks: tasks.length,
         activeRuns: runners.size + advisorRuns.size
       });
+    }
+    if (url.pathname === "/api/providers" && req.method === "GET") return send(res,200,providers);
+    if (url.pathname === "/api/providers" && req.method === "POST") {
+      const input = req.accBody;
+      if (!input || !["chatgpt","claude","codex","claude-code"].includes(input.role)) return send(res,400,{error:"Unbekannte Rolle."});
+      try {
+        const updated = {...providers};
+        if (input.config === null) delete updated[input.role];
+        else updated[input.role] = validateProvider(input.config);
+        await mkdir(dataDir,{recursive:true,mode:0o700});
+        await writeFile(providerFile,JSON.stringify(updated),{mode:0o600});
+        providers = updated;
+        return send(res,200,providers);
+      } catch(error) { return send(res,400,{error:error.message}); }
+    }
+    if (url.pathname === "/api/provider-models" && req.method === "POST") {
+      try { return send(res,200,{models:await listModels(req.accBody)}); }
+      catch(error) { return send(res,400,{error:error.message}); }
     }
     if (url.pathname === "/api/models") {
       const current = await localModels(catalogHome);

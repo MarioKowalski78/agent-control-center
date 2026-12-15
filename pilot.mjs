@@ -1,3 +1,4 @@
+import { providerTransport } from "./providers.mjs";
 import { execFile, spawn } from "node:child_process";
 import { createMachine, createActor } from "xstate";
 import { createHash, randomUUID } from "node:crypto";
@@ -165,6 +166,7 @@ export async function pilotClaudeUsage(cli) {
 
 export async function pilotTransport(actor, phase, prompt, { coding, signal, onChild, onUsage, onActivity, model, env = process.env }) {
   const cli = coding[actor];
+  if (cli.provider) return providerTransport(cli.provider, phase, prompt, {cwd:cli.cwd, signal, onActivity});
   const openai = usesCodex(actor);
   if (!existsSync(cli.bin)) {
     throw failed({ kind: "configuration", retryAt: null, message: "CLI fehlt. Prüfe die lokale Installation." });
