@@ -1,0 +1,68 @@
+# Agent Control Center
+
+**Two providers, four roles, independent review.** A local macOS workbench for coding with Codex CLI and Claude Code. The interface shows who is working, what is waiting and which review is still open.
+
+[Deutsch](README.de.md) · [How to compare two and four roles](docs/comparison.md) · [MIT](LICENSE)
+
+![Two simulated tasks running in the orbital view](docs/preview.png)
+
+## Try it in under a minute
+
+Choose **Code → Download ZIP**, unzip it and double-click **Demo.html**. Click a planet or a workflow stage. Try **Quota pause** to see how work can continue while a review stays open.
+
+The English demo is an offline simulation. No Node.js, terminal, login, API key or project access is needed. Use a recent browser with WebGL 2 for the animated orbits. The full application currently uses German labels and prompts.
+
+## How a task moves
+
+| Stage | Example assignment | What happens |
+| --- | --- | --- |
+| Plan | ChatGPT | Proposes a change and acceptance criteria. |
+| Plan review | Claude | Challenges assumptions and requests corrections or approves implementation. |
+| Implementation | Codex | Changes the selected project and gathers test evidence. |
+| Code review | Claude Code | Checks the diff and evidence, then accepts or returns the work. |
+
+Both pairs can swap roles for a new step. If a reviewer hits a limit, the author can gather evidence while independent approval stays pending. For a coding handoff before the first edit, the controller checks that the source tree is unchanged. Manual stops stay stopped. A passing test is tied to a source checksum where available.
+
+These are four logical roles using two local CLIs. The orbits visualize role activity, not actual token traffic. This is an experimental tool. Whether four roles improve outcomes enough to justify the extra calls is an [open question](docs/comparison.md).
+
+## Run the full workbench
+
+Use a trusted macOS machine with Git, Node.js 22 or newer and npm. The published source was tested with Node.js 26. For real model work install and sign in to both Codex CLI and Claude Code with your own compatible subscriptions. Check that `codex` and `claude` are on PATH or set `CODEX_BIN` and `CLAUDE_BIN` to absolute executable paths. Available models and CLI flags vary by account and version.
+
+```sh
+npm ci
+npm test
+npm start
+```
+
+Leave the terminal running. Open [the local controller](http://127.0.0.1:4418/) or build the optional macOS window from a second terminal in the same folder with Xcode Command Line Tools installed.
+
+```sh
+bash desktop/build.sh
+open "desktop/Agent Control Center.app"
+```
+
+For a first run, select **Aufgabe vorbereiten**, choose a disposable Git project and start with a small task. Check the models on the planets. A confirmed plan can start implementation automatically. Stop active tasks in the UI before shutting down the services with Ctrl+C. Closing the window alone leaves the services running.
+
+## Data and permissions
+
+* The controller and task service listen on loopback ports 4418 and 4417. Use only on a trusted, single-user machine. Do not expose them through a public proxy.
+* In live mode the CLIs can send prompts, file content and project context to their providers and consume quota. Implementation can write files and run commands. Work in a clean checkout, keep secrets out of scope and review changes before merging.
+* Tasks, logs, settings and queue state stay in the ignored `data/` folder. The agent can write notes under `Agenten-Vermerke/` in the selected project. Review logs before sharing. The service reads local model catalogs and checks Anthropic's public model announcements at startup.
+* No personal accounts, project-specific permissions, deployments or prior task history are supplied. The orbital artwork uses procedural textures. No proprietary model or CLI is bundled.
+
+## Development
+
+`pilot.mjs` controls role assignments and handoffs. `controller.mjs` uses XState and AG-UI event types for the queue and activity stream. `server.mjs` manages local tasks and CLI processes. `public/orbital-engine.js` draws the Three.js visualization. Run `node tools/build-demo.mjs` after changing the offline template, CSS or rendering modules.
+
+Optional browser checks use Docker Desktop with the local desktop-linux context. After npm ci, run the following in the repository root.
+
+```sh
+bash tools/playwright-docker.sh "$PWD" 'cd /work && node tools/demo-smoke.cjs && node tools/orbital-smoke.cjs && node tools/browser-smoke.cjs'
+```
+
+The automated workflow checks use test doubles. They do not measure real model quality. The isolated project runner excludes node_modules, so projects with dependencies require a suitable test image.
+
+## License
+
+[MIT](LICENSE). The bundled Three.js modules retain their [original license](public/vendor/three-LICENSE). Independent community project. No affiliation with OpenAI or Anthropic.

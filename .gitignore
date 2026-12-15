@@ -1,0 +1,12 @@
+/data/
+node_modules/
+.env
+.env.*
+*.log
+*.key
+*.pem
+*.p12
+.DS_Store
+desktop/.module-cache/
+*.app/
+Agenten-Vermerke/

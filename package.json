@@ -1,0 +1,21 @@
+{
+  "name": "agent-control-center",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Two pairs of AI roles for planning, implementation and independent review.",
+  "scripts": {
+    "start": "node start.mjs",
+    "test": "node --test",
+    "server": "node server.mjs",
+    "controller": "node controller.mjs"
+  },
+  "dependencies": {
+    "@ag-ui/core": "^1.0.5",
+    "three": "^0.187.0",
+    "xstate": "^5.33.5"
+  },
+  "license": "MIT",
+  "engines": {
+    "node": ">=22"
+  }
+}

@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Agent Control Center</title>
+  <link rel="stylesheet" href="/style.css?v=overdrive-61">
+</head>
+<body>
+<div class="stellar-sky" aria-hidden="true"></div>
+<main>
+  <section class="mission-deck" aria-label="Agentensteuerung">
+    <div class="mission-rail mission-rail-left">
+      <header>
+        <div class="agent-restart">
+          <h1><button id="restart-agent" type="button" aria-label="Agent Control Center – Agent Neustart" aria-describedby="restart-agent-help">Agent Control Center <span aria-hidden="true">↻</span></button></h1>
+          <p id="restart-agent-help" role="tooltip">Agent Neustart. Startet den Dienst neu, wenn gerade kein Modell arbeitet. Die Aufgaben bleiben erhalten.</p>
+        </div>
+        <p id="service-status" role="status" aria-live="polite">Serverstatus wird geprüft …</p>
+        <p id="restart-agent-status" role="status"></p>
+      </header>
+      <nav class="top-controls">
+        <div class="conversation-switch">
+          <label class="conversation-control">Unterhaltung<select id="chats"></select></label>
+          <button id="clear-agent" type="button" class="secondary" title="Aufgaben, Chats und Laufprotokolle sichern und aus dem Agenten leeren" disabled>Clear</button>
+        </div>
+        <button id="open-new-task" type="button" aria-haspopup="dialog" aria-controls="new-task">Aufgabe vorbereiten <span aria-hidden="true">＋</span></button>
+      </nav>
+      <p class="mission-project" id="mission-project"></p>
+    </div>
+    <div id="mission-scene" class="mission-scene"></div>
+    <div class="mission-rail mission-rail-right">
+      <div class="control-moon" data-actor="moon" role="group" aria-label="Bedienmond">
+        <div class="moon-keys">
+          <button type="button" id="refresh" title="Arbeitsstand gegen den ursprünglichen Auftrag prüfen" disabled><span>Status</span></button>
+          <button type="button" id="save-checkpoint" title="Aktuellen Arbeitsstand des ausgewählten Projekts sichern" disabled><span>Sichern</span></button>
+          <button type="button" id="save-plan" title="Fortsetzungspunkt als Markdown speichern und den Vorgang pausieren" disabled><span>Pause</span></button>
+          <button type="button" id="mission-stop" disabled><span>Stop</span></button>
+        </div>
+      </div>
+      <p id="storage-status" role="status"></p>
+      <div id="pilot-actions-slot"></div>
+    </div>
+  </section>
+  <section class="task-shell"><div id="tasks"></div></section>
+</main>
+<dialog id="new-task" class="mission-dialog" aria-labelledby="new-task-title">
+  <div class="mission-dialog-head">
+    <h2 id="new-task-title">Aufgabe vorbereiten</h2>
+    <button id="close-new-task" type="button" aria-label="Schließen">×</button>
+  </div>
+  <form id="create">
+    <div class="project-folder">
+      <label for="create-project-path">Projektordner</label>
+      <div class="folder-input-row">
+        <input id="create-project-path" name="projectPath" placeholder="Ordnerpfad eingeben" aria-describedby="folderStatus" required autofocus>
+        <button type="button" id="chooseFolder" class="secondary">Im Finder auswählen…</button>
+      </div>
+      <small id="folderStatus" aria-live="polite"></small>
+    </div>
+    <label>Kurzname<input name="title" placeholder="z. B. Suchqualität verbessern" required></label>
+    <label>Arbeitsauftrag<textarea name="description" placeholder="Vollständiger Auftrag für die Agenten" required></textarea></label>
+    <button class="start-task">Aufgabe anlegen</button>
+  </form>
+</dialog>
+<template id="card">
+  <article class="card">
+    <div class="card-head"><div><p class="path"></p><h3></h3></div><span class="status"></span></div>
+    <section class="decision-window" aria-label="Deine Entscheidung" hidden></section>
+    <div class="work-panels">
+      <section class="conversation-panel" aria-label="Chatverlauf">
+        <h4 class="panel-heading">Chatverlauf</h4>
+        <div class="logs" role="log" aria-label="Chatnachrichten"></div>
+      </section>
+      <section class="live-panel" aria-label="Live-Arbeit">
+        <h4 class="panel-heading">Live-Arbeit</h4>
+        <section class="live-feed" aria-label="Aktuelle Arbeitsschritte"></section>
+        <section class="live-changes" aria-label="Live-Änderungen"></section>
+      </section>
+    </div>
+    <div class="buttons"><button data-stage="codex-plan">1 · Codex planen</button><button data-stage="claude-plan">2 · Claude prüft Plan</button><button data-stage="codex-implement">3 · Codex umsetzen & testen</button><button data-stage="claude-review">4 · Claude prüft Diff</button><button data-stage="codex-fix">5 · Codex behebt Befunde</button><button data-stage="claude-final">6 · Claude gibt frei</button></div>
+    <section class="advisor"><h3>Mit einem Modell besprechen</h3><p>Für Fragen, Konstruktionsvarianten oder Fehler. Das Modell kann lesen und antworten, ändert aber keine Projektdateien.</p><form class="advisor-form"><label>Modell<select name="model"><option value="claude">Claude</option><option value="codex">Codex</option></select></label><label class="advisor-question">Deine Nachricht<textarea name="message" rows="3" required placeholder="z. B. Warum ist die Anmeldung fehlgeschlagen? Welche Optionen haben wir?"></textarea></label><button>Nachricht senden</button><output></output></form></section>
+  </article>
+</template>
+<script src="/app.js?v=overdrive-63"></script>
+</body>
+</html>

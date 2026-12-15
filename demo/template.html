@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; img-src data: blob:">
+<title>Agent Control Center · Offline demo</title>
+<!-- credits -->
+<style>
+/* styles */
+body {margin:0;display:grid;place-items:center;min-height:100vh;overflow:auto;line-height:1.55}
+#demo {position:relative;width:min(1100px,94vw);margin:28px auto;text-align:center}
+#demo h1 {font-size:clamp(24px,4vw,36px);letter-spacing:-.04em;margin:4px 0}
+#demo .kicker {letter-spacing:.18em;color:#9ad5ff;font:600 11px monospace}
+#demo .planet-name {inset:50% 0 auto;translate:0 -50%}
+#demo .solar-planet {--pilot-fill-5h:100%;--pilot-fill-7d:100%}
+#demo .solar-system {margin:1rem auto}
+#demo nav {display:flex;justify-content:center;flex-wrap:wrap;gap:8px}
+#demo nav button {font-size:14px;padding:9px 16px;border:1px solid #485371;border-radius:20px;background:#101931;color:#caddfa}
+#demo nav button[aria-pressed=true]{color:#091729;background:#a4dfff}
+#demo p {color:#ced9ee;margin:18px auto;max-width:660px}
+#demo footer {color:#90a2c2;font-size:13px}
+@media(min-width:761px) and (max-width:880px){#demo .solar-system{--orbit-stretch:1.45}}
+</style></head>
+<body><div class="stellar-sky"></div>
+<div id="demo">
+<div class="kicker">OFFLINE DEMO &nbsp; / &nbsp; FOUR ROLES</div><h1>Agent Control Center</h1>
+<section class="solar-system">
+<div class="solar-sun"></div><div class="solar-sun-content"><div class="solar-sun-text"><strong id="stage">Loading…</strong><div class="solar-status" id="actor"></div></div></div>
+</section>
+<nav aria-label="Select a simulated workflow step"></nav>
+<p aria-live="polite" id="note">Select a role to preview a handoff.</p>
+<footer>Simulated activity · No accounts, project files or network required</footer>
+</div>
+<script type="module">
+const sources = /* modules */;
+const urls = {};
+const panel = document.querySelector('.solar-system');
+const names = {chatgpt:'ChatGPT',claude:'Claude',codex:'Codex','claude-code':'Claude Code'};
+const stages = [
+ ['Plan',['chatgpt'],'ChatGPT proposes a fix for missing search results and defines a test for the last page.'],
+ ['Plan review',['claude'],'Claude asks for a second test with duplicate entries across page boundaries.'],
+ ['Implement',['codex'],'Codex adds the two tests and changes how the results are collected.'],
+ ['Review',['claude-code'],'Claude Code checks the diff and the test evidence independently.'],
+ ['Quota pause',['codex'],'The reviewer hits a usage limit. Codex can collect additional evidence. The review stays open.'],
+ ['Parallel',['codex','claude-code'],'Two separate example tasks are active. Select a phase or click a planet to explore each role.']
+];
+try {
+  for(const [name,base64] of Object.entries(sources)){
+    const bytes=Uint8Array.from(atob(base64),c=>c.charCodeAt(0));
+    const stream=new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+    let js=await new Response(stream).text();
+    for(const [id,url] of Object.entries(urls)){
+      js=js.replaceAll("'./"+id+".js'","'"+url+"'").replaceAll("'./"+id.split('/').pop()+".js'","'"+url+"'");
+    }
+    urls[name]=URL.createObjectURL(new Blob([js],{type:'text/javascript'}));
+  }
+  const {mountRotatingSurfaces}=await import(urls['solar-surface']);
+  const {mountOrbitalEngine}=await import(urls['orbital-engine']);
+  for(const [id,label] of Object.entries(names)){
+    const planet=document.createElement('button');
+    planet.className='solar-planet';planet.dataset.actor=id;
+    planet.innerHTML='<span class="planet-name">'+label+'</span>';
+    planet.onclick=()=>show(stages.findIndex(s=>s[1][0]===id));
+    panel.append(planet);
+  }
+  mountRotatingSurfaces(panel);
+  const view=mountOrbitalEngine(panel);
+  const buttons=stages.map(([label],i)=>{
+    const button=document.createElement('button');
+    button.textContent=label;button.onclick=()=>show(i);
+    document.querySelector('nav').append(button);return button;
+  });
+  function show(i){
+    const [stage,actors,note]=stages[i];
+    buttons.forEach((b,k)=>b.setAttribute('aria-pressed',String(i===k)));
+    for(const planet of panel.querySelectorAll('button')) planet.classList.toggle('is-active',actors.includes(planet.dataset.actor));
+    document.querySelector('#stage').textContent=stage;
+    document.querySelector('#actor').textContent=actors.map(id=>names[id]).join(' + ');
+    document.querySelector('#note').textContent=note+(view?'':' Enable WebGL 2 for orbital effects.');
+    view?.setAgents(actors.map(id=>[id,[names[id].toUpperCase(),stage.toUpperCase(),'DEMO']]));
+  }
+  show(5);
+} catch(error) {
+  document.querySelector('#note').textContent='Try a current WebGL browser. '+error.message;
+}
+</script></body></html>
