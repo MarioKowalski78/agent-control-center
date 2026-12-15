@@ -39,7 +39,8 @@
       "!desktop/*.sh",
       "!*.md",
       "!tools/**",
-      "tools/claude-usage.py"
+      "tools/claude-usage.py",
+      "tools/source-checksum.mjs"
     ],
     "win": {
       "target": [
