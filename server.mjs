@@ -1788,7 +1788,7 @@ const server = http.createServer(async (req, res) => {
       const current = await localModels(catalogHome);
       if (current.claude) catalog.claude = current.claude;
       if (current.codex.length) catalog.codex = current.codex;
-      const editableModelOptions = modelOptionsFor(baseModelOptions, catalog);
+      const editableModelOptions = modelOptionsFor(baseModelOptions, catalog, releases.names);
       if (req.method === "POST") {
         const input = await body(req);
         const selected = Object.entries(input || {});

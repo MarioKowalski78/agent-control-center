@@ -3,7 +3,14 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { localModels, modelOptionsFor, publishedModels } from "../model-catalog.mjs";
+import { localModels, modelOptionsFor, publishedModels, sortClaudeModels } from "../model-catalog.mjs";
+
+test("Claude models follow release dates and new announcements, not capability", () => {
+  assert.deepEqual(sortClaudeModels(["opus", "sonnet", "claude-haiku-5-5"]),
+    ["claude-haiku-5-5", "sonnet", "opus"]);
+  assert.deepEqual(sortClaudeModels(["opus", "claude-sonnet-6-0", "sonnet"], ["Sonnet 6.0", "Sonnet 5.5"]),
+    ["claude-sonnet-6-0", "sonnet", "opus"]);
+});
 
 test("release lookup uses public news only, never enables a model by its announcement", async () => {
   const page = await publishedModels(async url => {
@@ -34,7 +41,7 @@ test("restarting discovers new CLI entries without paid, hidden, invalid or lega
     await update(id);
     const data = await localModels(root);
     const choices = modelOptionsFor(base, data);
-    assert.deepEqual(choices.claudeModel, ["sonnet", "opus", id]);
+    assert.deepEqual(new Set(choices.claudeModel), new Set(["sonnet", "opus", id]));
     assert.deepEqual(choices.claudePlanModel, choices.claudeModel);
     assert.deepEqual(data.claude.paid, ["claude-fable-5-2"]);
     assert.deepEqual(choices.chatgptModel, ["gpt-6-luna", "gpt-6.2-astra"]);

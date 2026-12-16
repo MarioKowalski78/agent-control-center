@@ -3,6 +3,31 @@ import path from "node:path";
 
 const news = "https://www.anthropic.com/news/models";
 
+// Veröffentlichungstermine laut Anthropic-Modellankündigungen.
+const releaseDates = {
+  "fable-5-2": "2026-11-09", "mythos-5-2": "2026-11-09",
+  "haiku-5-5": "2026-10-07", "sonnet-5-5": "2026-09-28",
+  "opus-5-5": "2026-09-22", "mythos-5-1": "2026-09-15",
+  "fable-5-1": "2026-09-15", "opus-5": "2026-07-24",
+  "sonnet-5": "2026-06-30"
+};
+const aliases = { opus: "opus-5-5", sonnet: "sonnet-5-5", haiku: "haiku-5-5" };
+
+export function sortClaudeModels(ids, announcements = []) {
+  const key = id => aliases[id] || id.replace(/^claude-/, "");
+  const rank = id => {
+    const parts = key(id).match(/^([a-z]+)-(\d+)(?:-(\d+))?$/);
+    if (!parts) return Infinity;
+    const name = parts[1][0].toUpperCase() + parts[1].slice(1) + " " + parts[2] + (parts[3] ? "." + parts[3] : "");
+    const index = announcements.indexOf(name);
+    return index < 0 ? Infinity : index;
+  };
+  const date = id => releaseDates[key(id)] || "";
+  return [...ids].sort((a, b) => (rank(a) === rank(b) ? 0 : rank(a) - rank(b)) ||
+    date(b).localeCompare(date(a)) ||
+    Number(Boolean(aliases[a])) - Number(Boolean(aliases[b])) || a.localeCompare(b));
+}
+
 export function releaseNames(html) {
   // News is informational only. It must never supply a command-line argument.
   const latest = new Map();
@@ -56,9 +81,9 @@ export async function localModels(home) {
   return { claude, codex };
 }
 
-export function modelOptionsFor(base, { claude, codex }) {
+export function modelOptionsFor(base, { claude, codex }, announcements = []) {
   const openai = [...new Set([...base.codexModel, ...codex])];
-  const anthropic = [...new Set([...base.claudeModel, ...(claude?.ids || [])])]
-    .filter(id => !claude?.paid.includes(id));
+  const anthropic = sortClaudeModels([...new Set([...base.claudeModel, ...(claude?.ids || [])])]
+    .filter(id => !claude?.paid.includes(id)), announcements);
   return { ...base, codexModel: openai, chatgptModel: openai, claudeModel: anthropic, claudePlanModel: anthropic };
 }
