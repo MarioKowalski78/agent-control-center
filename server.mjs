@@ -84,7 +84,7 @@ function onPath(name) {
   return (process.env.PATH || "").split(path.delimiter).filter(path.isAbsolute)
     .map(dir => path.join(dir, name)).find(file => existsSync(file));
 }
-const codexBin = process.env.CODEX_BIN || onPath(process.platform === "win32" ? "codex.cmd" : "codex") || onPath("codex") || "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex";
+const codexBin = process.env.CODEX_BIN || onPath(process.platform === "win32" ? "codex.exe" : "codex") || onPath("codex.cmd") || onPath("codex") || "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex";
 const claudeBin = process.env.CLAUDE_BIN || onPath(process.platform === "win32" ? "claude.exe" : "claude") || onPath("claude.cmd") || onPath("claude") || path.join(homedir(), ".local/bin/claude");
 const deepseekCodexHome = path.join(homedir(), ".agent-control-center/deepseek-codex");
 // Planning/advisory calls can take longer than ordinary chat replies because
@@ -233,7 +233,7 @@ async function backupAgent({ clear = false } = {}) {
     if (!clear) {
       if (existsSync(settingsFile)) await cp(settingsFile, path.join(staging, "models.json"));
       await execFileAsync("tar", ["-czf", path.join(staging, "agent-control-center.tar.gz"),
-        "--exclude=./data", "--exclude=./node_modules", "--exclude=./.git", "-C", root, "."], { timeout: 60_000 });
+        "--exclude=./data", "--exclude=./node_modules", "--exclude=./.git", "--exclude=./dist", "--exclude=./Agenten-Vermerke", "--exclude=.env", "--exclude=.env.*", "-C", root, "."], { timeout: 60_000 });
     }
     await rename(staging, destination);
     return destination;
@@ -1174,7 +1174,7 @@ async function startLegacyRun(task, stage) {
   const runDirectory = path.join(dataDir, "runs", task.id);
   await mkdir(runDirectory, { recursive: true });
   const traceFile = path.join(runDirectory, `${runId}.jsonl`);
-  const child = spawnPromptCli(bin, args, { cwd: task.projectPath, env: env || process.env, stdio: ["ignore", "pipe", "pipe"], detached: true });
+  const child = spawnPromptCli(bin, args, { cwd: task.projectPath, env: env || process.env, stdio: ["ignore", "pipe", "pipe"], detached: process.platform !== "win32", windowsHide:true });
   child.runId = runId;
   child.traceFile = traceFile;
   child.stage = stage;

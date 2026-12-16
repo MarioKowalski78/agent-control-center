@@ -39,7 +39,8 @@ export function codexUsageWindows(response, now = Date.now()) {
 
 export function readCodexRateLimits(bin, env) {
   return new Promise(resolve => {
-    const child = spawnCli(bin, ["app-server", "--listen", "stdio://"], { env, stdio: ["pipe", "pipe", "ignore"] });
+    let child;
+    try { child=spawnCli(bin, ["app-server", "--listen", "stdio://"], { env, stdio: ["pipe", "pipe", "ignore"] }); } catch { resolve(null); return; }
     const output = createInterface({ input: child.stdout });
     let completed = false;
     function finish(value) {

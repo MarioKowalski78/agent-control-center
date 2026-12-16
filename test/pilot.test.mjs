@@ -1219,7 +1219,7 @@ test("quota timestamp, quota without timestamp and authentication failures are d
 test("all four roles use subscription logins and exclude API credentials", async () => {
   const temp = await mkdtemp(path.join(tmpdir(), "acc-pilot-cli-"));
   try {
-    const cli = path.join(temp, "mock-cli");
+    const cli = path.join(temp, "mock-cli.cjs");
     await writeFile(cli, `#!${process.execPath}
 const assert = require("node:assert/strict");
 const args = process.argv.slice(2);
@@ -1288,7 +1288,7 @@ test("the stored subscription token reaches both Claude roles and stays out of C
   const temp = await mkdtemp(path.join(tmpdir(), "acc-claude-abo-"));
   const token = "sk-ant-oat01-TEST-ONLY-KEYCHAIN-VALUE-NOT-A-CREDENTIAL";
   try {
-    const cli = path.join(temp, "mock-cli");
+    const cli = path.join(temp, "mock-cli.cjs");
     await writeFile(cli, `#!${process.execPath}
 const assert = require("node:assert/strict");
 const args = process.argv.slice(2);

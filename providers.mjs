@@ -1,5 +1,6 @@
 import path from 'node:path';
-import {readFile,writeFile,realpath,readdir} from 'node:fs/promises';
+import {open,realpath,readdir} from 'node:fs/promises';
+import {constants} from 'node:fs';
 
 export function validateProvider(input) {
   const {baseUrl,model,keyEnv=''}=input||{};
@@ -28,15 +29,18 @@ export async function providerTransport(config,phase,prompt,{cwd,signal,onActivi
   const key=p.keyEnv ? process.env[p.keyEnv] : '';
   if(p.keyEnv && !key) throw Error('Die angegebene Umgebungsvariable fehlt.');
   const root=await realpath(cwd);
-  async function resolve(name) {
-    if(typeof name!=='string' || path.isAbsolute(name) || name.split(/[\\/]/).some(s=>s==='..'||s==='.git'||s.startsWith('.env')||/secret|credential|private.key/i.test(s))) throw Error('Pfad nicht erlaubt.');
+  const sensitive=s=>/^(?:\.git|\.env.*)$/i.test(s)||/secret|credential|private.key/i.test(s);
+  const protectedName=s=>/^(?:agents\.md|claude\.md|package(?:-lock)?\.json|\.github|\.husky|\.vscode)$/i.test(s);
+  async function resolve(name,writing=false) {
+    if(typeof name!=='string' || path.isAbsolute(name) || name.split(/[\\/]/).some(s=>s==='..'||sensitive(s)||(writing&&protectedName(s)))) throw Error('Pfad nicht erlaubt.');
     const candidate=path.resolve(root,name);
     const actual=await realpath(candidate).catch(async e=>{
       if(e.code!=='ENOENT')throw e;
       return path.join(await realpath(path.dirname(candidate)),path.basename(candidate));
     });
     const relative=path.relative(root,actual);
-    if(relative.startsWith('..') || path.isAbsolute(relative) || relative.split(path.sep).some(s=>s==='.git'||s.startsWith('.env'))) throw Error('Pfad nicht erlaubt.');
+    if(relative.startsWith('..') || path.isAbsolute(relative) || relative.split(path.sep).some(s=>sensitive(s)||(writing&&protectedName(s)))) throw Error('Pfad nicht erlaubt.');
+    if(writing && path.resolve(candidate)!==path.resolve(actual)) throw Error('Symlinks sind für Schreibzugriffe nicht erlaubt.');
     return actual;
   }
   const tools=[
@@ -61,12 +65,18 @@ export async function providerTransport(config,phase,prompt,{cwd,signal,onActivi
         const args=JSON.parse(call.function.arguments);
         const name=call.function.name;
         if(name==='write_file' && /(?:^|[\\/])(?:AGENTS\.md|CLAUDE\.md|\.github|\.husky|package\.json)(?:[\\/]|$)/i.test(args.file)) throw Error('Geschützte Projektdatei.');
-        const file=await resolve(args.file);
+        const file=await resolve(args.file,name==='write_file');
         onActivity?.({tool:name,status:'running'});
-        if(name==='read_file') output=(await readFile(file,'utf8')).slice(0,60000);
-        else if(name==='list_dir') output=JSON.stringify((await readdir(file)).filter(x=>x!=='.git'&&!x.startsWith('.env')));
+        if(name==='read_file') {
+          const handle=await open(file,constants.O_RDONLY | (constants.O_NOFOLLOW||0));
+          try { if(!(await handle.stat()).isFile()) throw Error('Keine Datei.');
+            const buffer=Buffer.alloc(60000);const {bytesRead}=await handle.read(buffer,0,buffer.length,0);output=buffer.subarray(0,bytesRead).toString('utf8');
+          } finally {await handle.close();}
+        }
+        else if(name==='list_dir') output=JSON.stringify((await readdir(file)).filter(x=>!sensitive(x)));
         else if(name==='write_file' && phase==='implementation' && typeof args.content==='string' && args.content.length<500000) {
-          await writeFile(file,args.content);output='Written';
+          const handle=await open(file,constants.O_WRONLY|constants.O_CREAT|constants.O_TRUNC|(constants.O_NOFOLLOW||0),0o600);
+          try {await handle.writeFile(args.content);} finally {await handle.close();} output='Written';
         } else throw Error('Tool nicht erlaubt.');
       }catch(e){output='Error: '+e.message;}
       messages.push({role:'tool',tool_call_id:call.id,content:output});
