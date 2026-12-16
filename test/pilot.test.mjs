@@ -1223,6 +1223,10 @@ test("all four roles use subscription logins and exclude API credentials", async
     await writeFile(cli, `#!${process.execPath}
 const assert = require("node:assert/strict");
 const args = process.argv.slice(2);
+if (process.platform === "win32" && !args.includes("status")) {
+  if (args.at(-1) === "-") args.pop();
+  args.push(require("node:fs").readFileSync(0,"utf8"));
+}
 assert.equal(process.env.OPENAI_API_KEY, undefined);
 assert.equal(process.env.ANTHROPIC_API_KEY, undefined);
 if (args[1] === "status") {

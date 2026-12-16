@@ -176,12 +176,11 @@ test('spawnPromptCli on Windows sends the prompt via stdin and adds "-" for exec
   const script=await echoScript(dir);
   const prompt='Mehrzeiliger\nPrompt mit "Quotes" & %VAR% und ümlauten '+'x'.repeat(40_000);
   await withPlatform('win32',async()=>{
-    // rest = [script,'x','exec'] -> rest[2]==='exec' -> '-' wird angehängt, '--' entfernt.
-    const child=spawnPromptCli(process.execPath,[script,'x','exec','--',prompt],{cwd:dir,stdio:['ignore','ignore','ignore']});
+    const child=spawnPromptCli(script,['--ask-for-approval','never','exec','--',prompt],{cwd:dir,stdio:['ignore','ignore','ignore']});
     const {code,stdout,stderr}=await collect(child);
     assert.equal(code,0,stderr);
     const out=JSON.parse(stdout);
-    assert.deepEqual(out.argv,['x','exec','-']);
+    assert.deepEqual(out.argv,['--ask-for-approval','never','exec','-']);
     assert.equal(out.stdin,prompt);
   });
 });
