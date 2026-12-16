@@ -36,3 +36,27 @@ jobs:
             dist/*.exe
             dist/*.AppImage
             dist/*.dmg
+  release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: desktop-*
+          merge-multiple: true
+          path: release
+      - name: Publish desktop installers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          TAG="v$VERSION"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; leaving published assets unchanged."
+          else
+            gh release create "$TAG" release/* --target "$GITHUB_SHA" --title "Agent Control Center $TAG" --notes "Desktop installers for Windows, Linux and macOS. Packages are unsigned. See README for setup and model configuration."
+          fi
