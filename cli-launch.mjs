@@ -28,7 +28,7 @@ export function spawnPromptCli(bin,args,options) {
   if(process.platform!=='win32') return spawnCli(bin,args,options);
   const prompt=args.at(-1), rest=args.slice(0,-1);
   if(rest.at(-1)==='--') rest.pop();
-  if(rest[2]==='exec' || rest[0]==='exec') rest.push('-');
+  if(rest[0]==='exec' || (rest[0]==='--ask-for-approval' && (rest[2]==='exec' || (rest[2]==='--search' && rest[3]==='exec')))) rest.push('-');
   const child=spawnCli(bin,rest,{...options,stdio:['pipe','pipe','pipe']});
   child.stdin.on('error',()=>{});
   child.stdin.end(prompt);

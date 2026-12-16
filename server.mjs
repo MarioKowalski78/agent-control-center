@@ -1579,7 +1579,7 @@ const measureFiles = async files => {
 };
 const testRunnerFiles = ["docker-tests.mjs", "source-snapshot.mjs"];
 const testRunnerRevision = await measureFiles(testRunnerFiles);
-const runtimeRevision = await measureFiles(["providers.mjs", "server.mjs", "model-catalog.mjs", "pilot.mjs", "pilot-usage.mjs", "claude-abo.mjs", "tools/source-checksum.mjs", ...testRunnerFiles]);
+const runtimeRevision = await measureFiles(["cli-launch.mjs", "providers.mjs", "server.mjs", "model-catalog.mjs", "pilot.mjs", "pilot-usage.mjs", "claude-abo.mjs", "tools/source-checksum.mjs", ...testRunnerFiles]);
 const dockerTests = createDockerTests({ root, dataDir });
 const pilot = createPilot({
   readUsage: pilotUsage.read,
