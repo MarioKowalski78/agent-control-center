@@ -2,7 +2,7 @@
 
 **Two providers, four roles, independent review.** A local desktop workbench for Windows, Linux and macOS for coding with Codex CLI and Claude Code. The interface shows who is working, what is waiting and which review is still open.
 
-[Deutsch](README.de.md) · [How to compare two and four roles](docs/comparison.md) · [MIT](LICENSE)
+[Deutsch](README.de.md) · [How to compare two and four roles](docs/comparison.md) · [AGPL-3.0-or-later](LICENSE)
 
 ![Two simulated tasks running in the orbital view](docs/preview.png)
 
@@ -62,4 +62,10 @@ The automated workflow checks use test doubles. They do not measure real model q
 
 ## License
 
-[MIT](LICENSE). The bundled Three.js modules retain their [original license](public/vendor/three-LICENSE). Independent community project. No affiliation with OpenAI or Anthropic.
+Copyright © 2026 Agent Control Center contributors.
+
+From version 0.2.0, Agent Control Center is licensed under the [GNU Affero General Public License v3.0 or later](LICENSE) (SPDX: `AGPL-3.0-or-later`). This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; see the license for details.
+
+Versions released before 0.2.0, including the v0.1.0 release, were published under the MIT License and remain available under MIT. The license change applies only to 0.2.0 and later.
+
+Third-party components keep their own licenses: the bundled Three.js modules retain their [original license](public/vendor/three-LICENSE), and npm dependencies and Electron keep the licenses shipped with them. Independent community project. No affiliation with OpenAI or Anthropic. Independent community project. No affiliation with OpenAI or Anthropic.

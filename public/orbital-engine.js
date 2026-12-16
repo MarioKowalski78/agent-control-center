@@ -1,3 +1,4 @@
+import {clock} from './solar-motion.js';
 import * as THREE from './vendor/three.module.js';
 
 const palettes = {
@@ -33,6 +34,9 @@ const laneShader = /* glsl */ `
     c = cos(uAngleToPlanet);
     s = sin(uAngleToPlanet);
     vec3 world = vec3(p.x*c-p.y*s, p.x*s+p.y*c, p.z) + uCenter;
+    vec2 axis = uPlanetPos.xy-uSunPos.xy;
+    float along = dot(world.xy-uSunPos.xy,axis)/max(1.,dot(axis,axis));
+    world.z += mix(uSunPos.z,uPlanetPos.z,clamp(along,0.,1.))-uCenter.z;
     float dMin = min(distance(world,uSunPos), distance(world,uPlanetPos));
     float freedom = smoothstep(45.,190.,dMin);
     float breath = 1. + sin(uTime*1.2 + uLaneIndex*.6)*.065;
@@ -193,7 +197,7 @@ export class SciFiOrbitalEngine {
     this.camera.updateProjectionMatrix();
   }
 
-  syncCelestialBody(id, x, y, radius) {
+  syncCelestialBody(id, x, y, radius, depth = 0) {
     let entry = this.occluders.get(id);
     if (!entry) {
       const radial = this.quality.tubeRadial;
@@ -204,7 +208,7 @@ export class SciFiOrbitalEngine {
       entry = { mesh, worldPos: mesh.position };
       this.occluders.set(id, entry);
     }
-    entry.worldPos.set(x - this.width/2, this.height/2 - y, 0);
+    entry.worldPos.set(x - this.width/2, this.height/2 - y, depth);
     entry.mesh.scale.setScalar(radius);
     entry.radius = radius;
   }
@@ -374,16 +378,16 @@ export class SciFiOrbitalEngine {
     const [main, accent, text] = palettes[agentId];
     const rootGroup = new THREE.Group();
     const diff = planet.worldPos.clone().sub(sun.worldPos);
-    const dist = diff.length();
+    const dist = Math.hypot(diff.x,diff.y);
     const arcs = new THREE.Group();
     arcs.position.lerpVectors(sun.worldPos, planet.worldPos, .5);
     arcs.rotation.z = Math.atan2(diff.y, diff.x);
     rootGroup.add(arcs);
     this.scene.add(rootGroup);
-    const center = arcs.position.clone().addScaledVector(diff.normalize(), (planet.radius-sun.radius)/2);
+    const center = arcs.position.clone();
     const texture = { value: this.createStringTexture(strings) };
     const animatedLanes = [];
-    this.activeBundles.set(agentId, {rootGroup, animatedLanes, texture, layout, label});
+    this.activeBundles.set(agentId, {rootGroup, animatedLanes, texture, layout, label,arcs,center,dist});
     const {lanes, segments, particlesPerLane: count, pixelRatio} = this.quality;
     const ribbon = (parent, curve, width, lane, fragmentShader, uniforms) => {
       const material = new THREE.ShaderMaterial({
@@ -457,7 +461,7 @@ export class SciFiOrbitalEngine {
       const particles = new THREE.Points(geometry,material);
       particles.frustumCulled = false;
       laneGroup.add(particles);
-      animatedLanes.push({laneGroup, count, samples});
+      animatedLanes.push({laneGroup, count, samples,lane,margin});
     }
 
     // Open magnetic arcs start and end inside the depth masks.
@@ -471,8 +475,26 @@ export class SciFiOrbitalEngine {
     }
   }
 
+  follow() {
+    const sun = this.occluders.get('sun');
+    for(const [id,b] of this.activeBundles){
+      const planet=this.occluders.get(id);
+      const start=sun.worldPos, end=planet.worldPos;
+      const dx=end.x-start.x,dy=end.y-start.y,dz=end.z-start.z;
+      const distance=Math.hypot(dx,dy),angle=Math.atan2(dy,dx);
+      b.arcs.position.lerpVectors(start,end,.5);
+      b.arcs.rotation.set(0,-Math.atan2(dz,distance),angle,'ZYX');
+      b.arcs.scale.x=Math.hypot(distance,dz)/b.dist;
+      b.center.lerpVectors(start,end,.5+(planet.radius-sun.radius)/(2*distance));
+      for(const {lane,margin} of b.animatedLanes){
+        lane.uAngleToPlanet.value=angle;
+        lane.uEllipseRadii.value.x=(distance+sun.radius+planet.radius)/2+margin;
+      }
+    }
+  }
+
   update(elapsed = performance.now()/1000) {
-    this.time.value = elapsed;
+    this.follow(); this.time.value = elapsed;
     if (this.activeBundles.size) this.post.render(this.scene,this.camera,this.activeBundles.size,this.occluders);
     else this.renderer.clear();
   }
@@ -496,17 +518,17 @@ export function mountOrbitalEngine(panel, initial = []) {
   let engine;
   try { engine = new SciFiOrbitalEngine(panel); }
   catch { return null; }
-  const motion = matchMedia('(prefers-reduced-motion: reduce)');
+  const motion = clock;
   const canvas = engine.renderer.domElement;
   let frame, last = -Infinity, lost = false, agents = new Map();
   function draw(now) {
     frame = undefined;
     if (lost || !panel.isConnected || document.hidden) return;
     if (now-last >= 1000/36) {
-      engine.update(motion.matches ? 0 : now/1000);
+      engine.update(clock.time(now)/5);
       last = now;
     }
-    if (agents.size && !motion.matches) frame = requestAnimationFrame(draw);
+    if (agents.size && !motion.stopped) frame = requestAnimationFrame(draw);
   }
   function sync() {
     cancelAnimationFrame(frame);
@@ -517,7 +539,7 @@ export function mountOrbitalEngine(panel, initial = []) {
     for (const body of panel.querySelectorAll('.solar-sun,.solar-planet')) {
       const r = body.getBoundingClientRect();
       engine.syncCelestialBody(body.dataset.actor || 'sun', r.left-bounds.left+r.width/2,
-        r.top-bounds.top+r.height/2, Math.min(r.width,r.height)/2);
+        r.top-bounds.top+r.height/2, Math.min(r.width,r.height)/2, Number(body.dataset.orbitDepth)||0);
     }
     for (const id of engine.activeBundles.keys()) if (!agents.has(id)) engine.removeBundle(id);
     for (const [activeModel, liveStrings] of agents) {
@@ -535,7 +557,18 @@ export function mountOrbitalEngine(panel, initial = []) {
   observer.observe(panel);
   const listeners = new AbortController();
   const options = {signal:listeners.signal};
-  motion.addEventListener('change', sync, options);
+  window.addEventListener('solar-speed-change',sync,options);
+  window.addEventListener('solar-frame',()=>{
+    if(!panel.isConnected)return;
+    const bounds=canvas.getBoundingClientRect();
+    for(const body of panel.querySelectorAll('.solar-sun,.solar-planet')){
+      const target=engine.occluders.get(body.dataset.actor||'sun');
+      if(!target)continue;
+      const r=body.getBoundingClientRect();
+      target.worldPos.set(r.left-bounds.left+r.width/2-engine.width/2,
+        engine.height/2-(r.top-bounds.top+r.height/2),Number(body.dataset.orbitDepth)||0);
+    }
+  },options);
   window.addEventListener('resize', sync, options);
   document.addEventListener('visibilitychange', sync, options);
   canvas.addEventListener('webglcontextlost', event => {

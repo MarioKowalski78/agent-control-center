@@ -30,6 +30,18 @@
       <p class="mission-project" id="mission-project"></p>
     </div>
     <div id="mission-scene" class="mission-scene"></div>
+    <button id="open-control" type="button" aria-controls="control-drawer" aria-expanded="false">Leitstand</button>
+    <aside id="control-drawer" hidden aria-label="Leitstand">
+      <header><strong>Leitstand</strong><button id="close-control" type="button" aria-label="Leitstand schließen">×</button></header>
+      <section id="tempo-control">
+        <label for="tempo-slider">Umlaufgeschwindigkeit <output id="tempo-output">×5</output></label>
+        <div><button id="tempo-toggle" type="button" aria-label="Animation anhalten">Ⅱ</button>
+        <button id="tempo-minus" type="button" aria-label="Langsamer">−</button>
+        <input id="tempo-slider" type="range" min="0" max="100" step="5" value="5">
+        <button id="tempo-plus" type="button" aria-label="Schneller">+</button></div>
+      </section>
+      <div id="controller-host"></div>
+    </aside>
     <div class="mission-rail mission-rail-right">
       <div class="control-moon" data-actor="moon" role="group" aria-label="Bedienmond">
         <div class="moon-keys">
@@ -83,6 +95,7 @@
     <section class="advisor"><h3>Mit einem Modell besprechen</h3><p>Für Fragen, Konstruktionsvarianten oder Fehler. Das Modell kann lesen und antworten, ändert aber keine Projektdateien.</p><form class="advisor-form"><label>Modell<select name="model"><option value="claude">Claude</option><option value="codex">Codex</option></select></label><label class="advisor-question">Deine Nachricht<textarea name="message" rows="3" required placeholder="z. B. Warum ist die Anmeldung fehlgeschlagen? Welche Optionen haben wir?"></textarea></label><button>Nachricht senden</button><output></output></form></section>
   </article>
 </template>
-<script src="/app.js?v=overdrive-63"></script>
+<script src="/app.js?v=overdrive-64"></script>
+<script type="module" src="/interface-controls.js"></script>
 </body>
 </html>

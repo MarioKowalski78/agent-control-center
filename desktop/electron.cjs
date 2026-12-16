@@ -19,7 +19,8 @@ app.whenReady().then(async()=>{
     await new Promise(r=>setTimeout(r,200));
   }
   if(!ready){dialog.showErrorBox('Agent Control Center','Der lokale Dienst konnte nicht starten. Prüfe, ob Port 4418 frei ist.');app.quit();return;}
-  window=new BrowserWindow({width:1400,height:950,webPreferences:{nodeIntegration:false,contextIsolation:true,sandbox:true}});
+  window=new BrowserWindow({width:1440,height:900,webPreferences:{nodeIntegration:false,contextIsolation:true,sandbox:true}});
+  if(process.platform==='darwin') window.setAspectRatio(16/10);
   window.webContents.setWindowOpenHandler(({url:target})=>{
     if(/^https:\/\//.test(target)) shell.openExternal(target);
     return {action:'deny'};

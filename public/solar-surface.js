@@ -1,3 +1,4 @@
+import {clock} from './solar-motion.js';
 const worlds = {
   sun: { file: 'sun', seconds: 55, initial: .47, latitude: 8, solar: true },
   moon: { file: 'moon', seconds: 46, initial: .48, latitude: 10, singleLayer: true },
@@ -9,8 +10,8 @@ const worlds = {
 
 const size = 160;
 const tau = 2 * Math.PI;
-const spinStart = performance.now();
-const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+
+
 const sources = new Map();
 let displayed = [];
 let animationFrame;
@@ -91,17 +92,17 @@ function tick(timestamp) {
   animationFrame = undefined;
   if (!displayed.length) return;
   if (timestamp - lastFrame >= 1000 / 24) {
-    const seconds = reducedMotion.matches ? 0 : (timestamp - spinStart) / 1000;
+    const seconds = clock.time(timestamp)/5;
     for (const scene of displayed) if (scene.projection) drawWorld(scene, seconds);
     lastFrame = timestamp;
   }
-  if (!reducedMotion.matches) animationFrame = requestAnimationFrame(tick);
+  if (!clock.stopped) animationFrame = requestAnimationFrame(tick);
 }
 
 function requestTick() {
   if (animationFrame === undefined) animationFrame = requestAnimationFrame(tick);
 }
-reducedMotion.addEventListener('change', () => { lastFrame = -Infinity; requestTick(); });
+window.addEventListener('solar-speed-change', () => { lastFrame = -Infinity; requestTick(); });
 
 export function mountRotatingSurfaces(panel, moon) {
   displayed = displayed.filter(scene => scene.body === moon && moon?.isConnected);
@@ -125,7 +126,7 @@ export function mountRotatingSurfaces(panel, moon) {
       if (!body.isConnected) return;
       world.projection ??= createProjection(world, map);
       scene.projection = world.projection;
-      drawWorld(scene, reducedMotion.matches ? 0 : (performance.now() - spinStart) / 1000);
+      drawWorld(scene, clock.time()/5);
       body.classList.add('is-rotating');
       requestTick();
     }).catch(() => { /* The original planet image remains visible. */ });

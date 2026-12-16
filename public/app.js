@@ -1,3 +1,4 @@
+const solarMotion=import('/solar-motion.js');
 const tasks = document.querySelector('#tasks'); const template = document.querySelector('#card');
 const pilotChatDrafts = new Map();
 const sending = new Set();
@@ -48,7 +49,7 @@ const resetDialog = document.createElement('dialog');
 resetDialog.innerHTML = `<form method="dialog" class="reset-dialog"><button class="close" value="cancel" aria-label="Schließen">×</button><h3>Neue Aufgabe</h3><p>Der Projektordner bleibt unverändert.</p><label class="option"><input type="radio" name="resetMode" value="continue" checked><strong>Aktuelles Thema fortsetzen</strong><small>Ergebnis, offener Plan und deine Entscheidungen werden übernommen.</small></label><label class="option"><input type="radio" name="resetMode" value="fresh"><strong>Neue Aufgabe im Projekt beginnen</strong><small>Der Chat ist eigenständig. Frühere Pläne und Entscheidungen bleiben im Projektgedächtnis.</small></label><label>Titel der neuen Aufgabe<input name="title" required></label><label>Details für eine neue Aufgabe<textarea name="description" placeholder="Nur bei „Neue Aufgabe“ nötig"></textarea></label><button value="submit">Aufgabe anlegen</button></form>`;
 document.body.append(resetDialog);
 const missionScene = document.querySelector('#mission-scene');
-const solarSurfaces = import('/solar-surface.js?v=2').catch(() => null);
+const solarSurfaces = import('/solar-surface.js?v=3').catch(() => null);
 const orbitalModule = import('/orbital-engine.js?v=overdrive-4').catch(() => null);
 const pilotActionsSlot = document.querySelector('#pilot-actions-slot');
 const controlMoon = document.querySelector('.control-moon');
@@ -838,270 +839,49 @@ let orbitCometFrame;
 let resizeOrbitComets;
 const orbitMotion = matchMedia('(prefers-reduced-motion: reduce)');
 orbitMotion.addEventListener('change', () => resizeOrbitComets?.());
-
-function cometOrbitPace(points) {
-  const steps = points.length;
-  const angleStep = 2 * Math.PI / steps;
-  const turnSpan = 6;
-  const cornerSpeeds = points.map((point, index) => {
-    const before = points[(index + steps - turnSpan) % steps];
-    const after = points[(index + turnSpan) % steps];
-    const bend = Math.atan2(after.y - point.y, after.x - point.x)
-      - Math.atan2(point.y - before.y, point.x - before.x);
-    const turn = Math.abs(Math.atan2(Math.sin(bend), Math.cos(bend)));
-    return Math.min(3, 10 * turn);
-  });
-  const brakingSpan = 28;
-  const brakingWeights = Array.from({ length: brakingSpan }, (_, index) => {
-    const offset = index - brakingSpan;
-    return { offset, weight: .5 + .5 * Math.cos(Math.PI * offset / brakingSpan) };
-  });
-  // Each corner's boost fades out over the first half of the following straight,
-  // so the speed eases back smoothly instead of dropping right after the curve.
-  const cornerList = cornerSpeeds.flatMap((speed, index) => speed > .2 ? [index] : []);
-  const fadeAfter = new Map();
-  cornerList.forEach((corner, order) => {
-    const next = cornerList[(order + 1) % cornerList.length] + (order + 1 === cornerList.length ? steps : 0);
-    fadeAfter.set(corner, (next - corner) / 2);
-  });
-  const previousCorner = new Array(steps);
-  let last = cornerList.length ? cornerList.at(-1) - steps : -Infinity;
-  for (let index = 0; index < steps; index++) {
-    if (cornerSpeeds[index] > .2) last = index;
-    previousCorner[index] = last;
-  }
-  const elapsed = [0];
-  for (let index = 0; index < steps; index++) {
-    const braking = brakingWeights.reduce((sum, { offset, weight }) =>
-      sum + weight * cornerSpeeds[(index + offset + steps) % steps], 0) / brakingSpan;
-    let after = 0;
-    const prev = previousCorner[index];
-    if (Number.isFinite(prev)) {
-      const corner = (prev + steps) % steps;
-      const half = fadeAfter.get(corner) || 1;
-      const distance = index - prev;
-      if (distance < half) after = cornerSpeeds[corner] * (.5 + .5 * Math.cos(Math.PI * distance / half));
-    }
-    const boost = braking + after;
-    elapsed.push(elapsed.at(-1) + 1 / (1 + boost));
-  }
-  const duration = elapsed.at(-1);
-  return {
-    elapsedAt(phase) {
-      const position = phase * steps;
-      const index = Math.floor(position);
-      return (elapsed[index] + (elapsed[index + 1] - elapsed[index]) * (position - index)) / duration;
-    },
-    angleAt(progress) {
-      const laps = Math.floor(progress);
-      const target = (progress - laps) * duration;
-      let low = 0, high = steps;
-      while (high - low > 1) {
-        const middle = Math.floor((low + high) / 2);
-        if (elapsed[middle] <= target) low = middle;
-        else high = middle;
-      }
-      const fraction = (target - elapsed[low]) / (elapsed[high] - elapsed[low]);
-      return (laps * steps + low + fraction) * angleStep;
-    }
-  };
-}
+// The canvas fallback stops its loop while the tempo is ×0 and must resume afterwards.
+window.addEventListener('solar-speed-change', () => resizeOrbitComets?.());
 
 function mountOrbitComets(panel) {
   cancelAnimationFrame(orbitCometFrame);
-  resizeOrbitComets = undefined;
-  const orbit = panel.querySelector('.solar-tracks:not(.solar-tracks-rear) > .solar-orbit.is-active');
-  if (!orbit) return;
-
-  const layers = [...panel.querySelectorAll('.solar-tracks')].map(tracks => {
-    const canvas = document.createElement('canvas');
-    canvas.className = 'solar-comets';
-    tracks.append(canvas);
-    return canvas.getContext('2d');
+  solarMotion.then(({clock})=>{
+    if(!panel.isConnected)return;
+    const planets=[...panel.querySelectorAll('.solar-planet.is-active')];
+    if(!planets.length)return;
+    const canvas=document.createElement('canvas');
+    canvas.className='orbit-fallback';canvas.setAttribute('aria-hidden','true');panel.append(canvas);
+    const ctx=canvas.getContext('2d');if(!ctx)return;
+    function draw(now){
+      if(!canvas.isConnected)return;
+      const bounds=panel.getBoundingClientRect(),sun=panel.querySelector('.solar-sun').getBoundingClientRect();
+      if(!bounds.width||!bounds.height)return;
+      const dpr=Math.min(devicePixelRatio||1,1.5);
+      if(canvas.width!==Math.round(bounds.width*dpr)||canvas.height!==Math.round(bounds.height*dpr)){
+        canvas.width=Math.round(bounds.width*dpr);canvas.height=Math.round(bounds.height*dpr);
+      }
+      ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,bounds.width,bounds.height);
+      const sx=sun.left+sun.width/2-bounds.left,sy=sun.top+sun.height/2-bounds.top;
+      for(const planet of planets){
+        const p=planet.getBoundingClientRect(),px=p.left+p.width/2-bounds.left,py=p.top+p.height/2-bounds.top;
+        const t=clock.time(now)/5;
+        for(let lane=0;lane<7;lane++){
+          const bend=(lane-3)*sun.width*.21;
+          const point=u=>({x:sx+(px-sx)*u,y:sy+(py-sy)*u+Math.sin(Math.PI*u)*bend});
+          ctx.beginPath();ctx.moveTo(sx,sy);
+          for(let k=1;k<=64;k++){const q=point(k/64);ctx.lineTo(q.x,q.y)}
+          ctx.strokeStyle=lane%2?'#84baff66':'#f9a65a66';ctx.lineWidth=1.5;ctx.stroke();
+          for(let k=0;k<8;k++){
+            const q=point((k/8+t*(.12+lane*.009))%1);
+            ctx.beginPath();ctx.arc(q.x,q.y,2,0,Math.PI*2);
+            ctx.fillStyle=planet.dataset.actor==='codex'||planet.dataset.actor==='chatgpt'?'#9ad6ff':'#ffc489';ctx.fill();
+          }
+        }
+      }
+      if(!clock.stopped)orbitCometFrame=requestAnimationFrame(draw);
+    }
+    resizeOrbitComets=()=>{cancelAnimationFrame(orbitCometFrame);draw(performance.now())};
+    resizeOrbitComets();
   });
-  if (layers.some(layer => !layer)) return;
-
-  const count = 208;
-  const cometScale = 1.5;
-  const cometTempo = .4;
-  const tailFractions = [1, 5 / 6, 4 / 6, .5, 2 / 6, 1 / 6];
-  const variation = (index, stride) => (index * stride % count) / (count - 1);
-  const particles = Array.from({ length: count }, (_, index) => ({
-    phase: (index + (index * 19 % count) / count * .8) / count,
-    digit: index % 2 === 0 ? '0' : '1',
-    speed: .43 + variation(index, 37) * 1.173,
-    driftCenter: (variation(index, 23) - .5) * 6.5,
-    driftPhase: variation(index, 41) * Math.PI * 2,
-    driftRate: 1.5 + variation(index, 31) * 1.2,
-    driftAmplitude: 6 + variation(index, 29) * 2.25,
-    length: 20 + variation(index, 17) * 33.66,
-    size: .7 + variation(index, 11) * .816,
-    light: .42 + variation(index, 7) * .51,
-    strand: index % 9
-  }));
-  // Thin fäden that sway slowly, like a light breeze, along the active route.
-  const windStrands = Array.from({ length: 9 }, (_, index) => ({
-    offset: (index - 4) * 5.5,
-    turns: 1.5 + variation(index, 5) * 1.5,
-    speed: .5 + variation(index, 13) * .9,
-    phase: variation(index, 19) * Math.PI * 2,
-    amplitude: 3 + variation(index, 23) * 9,
-    stretch: .004 + variation(index, 29) * .008,
-    stretchRate: .25 + variation(index, 31) * .5
-  }));
-  // Sideways position of a strand at a point along the route (portion 0..1) and time in seconds.
-  // The amplitude breathes slowly, so each fade swells and eases again.
-  function windOffset(strand, portion, seconds) {
-    const breath = .7 + .3 * Math.sin(seconds * .45 + strand.phase * 1.7);
-    // Slow fan-out and fold-in: strands drift wider and narrower over time, so no fixed band.
-    const spread = 1 + .45 * Math.sin(seconds * .12 + strand.phase * .7);
-    return strand.offset * spread + breath * strand.amplitude * Math.sin(2 * Math.PI * strand.turns * portion
-      + seconds * strand.speed + strand.phase);
-  }
-  // Shifts the position along the route, so a strand locally bunches and stretches.
-  function warpedPortion(strand, portion, seconds) {
-    return portion + strand.stretch * Math.sin(2 * Math.PI * strand.turns * .5 * portion
-      + seconds * strand.stretchRate + strand.phase);
-  }
-  let geometry;
-  let pace;
-
-  function draw(now) {
-    const { width, height, x, y, axis, points, normals, length } = geometry;
-    const reach = 2 * Math.hypot(width, height);
-
-    // Point on the route at a portion (0..1, wrapping), pushed sideways by offset.
-    function routePoint(portion, offset) {
-      const count = points.length;
-      const position = (((portion % 1) + 1) % 1) * count;
-      const index = Math.floor(position);
-      const next = (index + 1) % count;
-      const portionLeft = position - index;
-      const from = points[index], to = points[next];
-      const normal = normals[index], nextNormal = normals[next];
-      return {
-        x: from.x + portionLeft * (to.x - from.x) + offset * (normal.x + portionLeft * (nextNormal.x - normal.x)),
-        y: from.y + portionLeft * (to.y - from.y) + offset * (normal.y + portionLeft * (nextNormal.y - normal.y))
-      };
-    }
-
-    // One fäden path per strand: sways with time and stretches along the route.
-    function strandPath(layer, strand, seconds) {
-      layer.beginPath();
-      for (let step = 0; step < points.length; step++) {
-        const portion = step / points.length;
-        const position = routePoint(warpedPortion(strand, portion, seconds), windOffset(strand, portion, seconds));
-        if (step === 0) layer.moveTo(position.x, position.y);
-        else layer.lineTo(position.x, position.y);
-      }
-      layer.closePath();
-    }
-
-    function drawWind(layer) {
-      const seconds = now / 1000;
-      layer.save();
-      layer.strokeStyle = '#d9f04e';
-      // Outer strands fade out gradually, so there is no hard edge around the band.
-      const fade = strand => .25 + .75 * (1 - Math.min(1, Math.abs(strand.offset) / 30));
-      // Soft halo first, so the strands read as a faint glow rather than hard lines.
-      layer.lineWidth = 5;
-      layer.shadowColor = '#d9f04e';
-      layer.shadowBlur = 15;
-      for (const strand of windStrands) {
-        layer.globalAlpha = .16 * fade(strand);
-        strandPath(layer, strand, seconds);
-        layer.stroke();
-      }
-      layer.shadowBlur = 0;
-      // Thin bright core on top.
-      layer.lineWidth = .5;
-      for (const strand of windStrands) {
-        layer.globalAlpha = .7 * fade(strand);
-        strandPath(layer, strand, seconds);
-        layer.stroke();
-      }
-      layer.restore();
-    }
-
-    for (const [index, layer] of layers.entries()) {
-      layer.clearRect(0, 0, width, height);
-      layer.save();
-      clipOrbitLayer(layer, geometry, reach, index === 0 ? 1 : -1);
-      layer.font = `bold ${6 * cometScale}px ui-monospace, monospace`;
-      layer.textAlign = 'center';
-      layer.textBaseline = 'middle';
-      drawWind(layer);
-    }
-
-    function point(angle, particle) {
-      // Sample the same curved route for the head and every part of its tail.
-      const laps = angle / (2 * Math.PI);
-      const portion = laps - Math.floor(laps);
-      const strand = windStrands[particle.strand];
-      const seconds = now / 1000;
-      return routePoint(warpedPortion(strand, portion, seconds), windOffset(strand, portion, seconds));
-    }
-    const front = p => axis.x * (p.y - y) >= axis.y * (p.x - x);
-    const heads = [];
-    for (const particle of particles) {
-      const angle = orbitMotion.matches ? particle.phase * 2 * Math.PI
-        : pace.angleAt(particle.lapStart + now * particle.speed * cometTempo / (2000 * Math.PI));
-      const { digit, size, light } = particle;
-      const head = point(angle, particle);
-      const tailAngle = cometScale * Math.min(.5, particle.length * 2 * Math.PI / length);
-      const trailPoints = tailFractions.map(fraction => point(angle - tailAngle * fraction, particle));
-      const tail = trailPoints[0];
-      const headIsFront = front(head);
-      const headLayer = headIsFront ? layers[0] : layers[1];
-      const trailLayers = trailPoints.every(p => front(p) === headIsFront) ? [headLayer] : layers;
-      for (const layer of trailLayers) {
-        const trail = layer.createLinearGradient(tail.x, tail.y, head.x, head.y);
-        trail.addColorStop(0, '#d68a2600');
-        trail.addColorStop(.7, `rgba(234, 155, 44, ${light * .45})`);
-        trail.addColorStop(1, `rgba(255, 202, 97, ${light})`);
-        layer.beginPath();
-        layer.moveTo(tail.x, tail.y);
-        for (const point of trailPoints.slice(1)) layer.lineTo(point.x, point.y);
-        layer.lineTo(head.x, head.y);
-        layer.strokeStyle = trail;
-        layer.lineWidth = size * cometScale;
-        layer.stroke();
-      }
-      heads.push({ layer: headLayer, x: head.x, y: head.y, digit, light });
-    }
-    // Keep the glyphs legible over neighboring trails.
-    for (const head of heads) {
-      const { layer, x, y, digit, light } = head;
-      layer.strokeStyle = `rgba(241, 150, 42, ${light * .66})`;
-      layer.lineWidth = .55 * cometScale;
-      layer.strokeText(digit, x, y);
-      layer.fillStyle = `rgba(255, 228, 149, ${light})`;
-      layer.fillText(digit, x, y);
-    }
-    for (const layer of layers) layer.restore();
-    if (!orbitMotion.matches) orbitCometFrame = requestAnimationFrame(draw);
-  }
-
-  resizeOrbitComets = () => {
-    cancelAnimationFrame(orbitCometFrame);
-    const bounds = panel.getBoundingClientRect();
-    const route = solarOrbitRoutes.get(panel)?.get(orbit.dataset.actor);
-    if (!route || bounds.width <= 0 || bounds.height <= 0) return;
-    for (const layer of layers) prepareOrbitCanvas(layer, bounds);
-    const { points } = route;
-    const normals = points.map((_, index) => {
-      const before = points[(index - 3 + points.length) % points.length];
-      const after = points[(index + 3) % points.length];
-      const dx = after.x - before.x, dy = after.y - before.y;
-      const tangent = Math.hypot(dx, dy);
-      return { x: -dy / tangent, y: dx / tangent };
-    });
-    geometry = { ...route, normals, width: bounds.width, height: bounds.height };
-    pace = cometOrbitPace(route.points);
-    for (const particle of particles) particle.lapStart = pace.elapsedAt(particle.phase);
-    draw(performance.now());
-  };
-  resizeOrbitComets();
 }
 
 function maskStellarSky(panel) {
@@ -1126,6 +906,8 @@ function scheduleSkyMask() {
 }
 window.addEventListener('resize', scheduleSkyMask);
 window.addEventListener('scroll', scheduleSkyMask, { passive: true });
+// Planets travel on their Kepler orbits; the star mask has to follow every painted position.
+window.addEventListener('solar-frame', scheduleSkyMask);
 const solarTrackObserver = new ResizeObserver(entries => {
   for (const { target } of entries) maskSolarTracks(target);
   resizeOrbitComets?.();
@@ -1350,6 +1132,7 @@ function renderPilot(selectedTask, list = orbitalTasks) {
   panel.append(center, contents);
   solarTrackObserver.disconnect();
   missionScene.replaceChildren(panel);
+  solarMotion.then(module=>module.attach(panel));
   solarSurfaces.then(surface => {
     if (surface && panel.isConnected) surface.mountRotatingSurfaces(panel, controlMoon);
   });
@@ -1357,7 +1140,7 @@ function renderPilot(selectedTask, list = orbitalTasks) {
   const stopFallback = () => {
     cancelAnimationFrame(orbitCometFrame);
     resizeOrbitComets = undefined;
-    panel.querySelectorAll('.solar-comets').forEach(canvas => canvas.remove());
+    panel.querySelectorAll('.solar-comets,.orbit-fallback').forEach(canvas => canvas.remove());
   };
   stopFallback();
   panel.addEventListener('orbital-fallback', () => mountOrbitComets(panel));

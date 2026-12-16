@@ -1,7 +1,7 @@
 {
   "name": "agent-control-center",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Two pairs of AI roles for planning, implementation and independent review.",
   "scripts": {
     "start": "node start.mjs",
@@ -16,7 +16,7 @@
     "three": "^0.187.0",
     "xstate": "^5.33.5"
   },
-  "license": "MIT",
+  "license": "AGPL-3.0-or-later",
   "engines": {
     "node": ">=22"
   },
@@ -30,6 +30,7 @@
     "productName": "Agent Control Center",
     "asar": false,
     "files": [
+      "LICENSE",
       "claude-abo.mjs",
       "cli-launch.mjs",
       "controller.mjs",

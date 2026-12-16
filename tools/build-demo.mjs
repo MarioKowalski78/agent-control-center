@@ -2,7 +2,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { gzipSync } from 'node:zlib';
 const text = file => readFile(new URL('../'+file,import.meta.url), 'utf8');
 const modules = {};
-for (const name of ['vendor/three.core','vendor/three.module','orbital-engine','worlds','solar-surface']) {
+for (const name of ['solar-motion','vendor/three.core','vendor/three.module','orbital-engine','worlds','solar-surface']) {
   modules[name] = gzipSync(await text('public/'+name+'.js')).toString('base64');
 }
 const awaitedCSS = await text('public/style.css');

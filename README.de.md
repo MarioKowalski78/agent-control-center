@@ -33,7 +33,7 @@ Wähle für den Einstieg unter **Aufgabe vorbereiten** eine entbehrliche Git-Arb
 - Die Desktop-App speichert Aufgaben, Einstellungen, Warteschlange und Protokolle im Benutzerverzeichnis der App. Beim Start aus dem Quellcode liegen sie unter `data/`. Im gewählten Projekt kann der Agent Vermerke unter `Agenten-Vermerke/` anlegen. Prüfe Protokolle vor der Weitergabe.
 - Das Paket enthält keine privaten Projektfreigaben, Konten oder Auftragsverläufe. Die Planetenoberflächen werden im Code erzeugt. Die Modellverfügbarkeit hängt vom eigenen Konto und der installierten CLI ab.
 
-Das Projekt ist experimentell. [Der Vergleichsplan](docs/comparison.md) beschreibt, wie sich der Nutzen gegenüber zwei Rollen prüfen lässt. [Technik und Tests](README.md) · [MIT-Lizenz](LICENSE) · [Three.js-Lizenz](public/vendor/three-LICENSE)
+Das Projekt ist experimentell. [Der Vergleichsplan](docs/comparison.md) beschreibt, wie sich der Nutzen gegenüber zwei Rollen prüfen lässt. [Technik und Tests](README.md) · [Lizenz AGPL-3.0-or-later](LICENSE) · [Three.js-Lizenz](public/vendor/three-LICENSE)
 
 ## Windows, Linux und Desktop
 
@@ -66,3 +66,13 @@ eigene Anmeldung. Die direkte API kann separate Kosten verursachen.
 
 Die plattformspezifischen Builds und echte Anbieteraufrufe müssen auf den
 jeweiligen Systemen geprüft werden. Der Workflow ist dafür vorbereitet.
+
+## Lizenz
+
+Copyright © 2026 Agent Control Center contributors.
+
+Ab Version 0.2.0 steht Agent Control Center unter der [GNU Affero General Public License v3.0 oder später](LICENSE) (SPDX: `AGPL-3.0-or-later`). Das Programm wird ohne jede Gewährleistung bereitgestellt; Einzelheiten stehen im Lizenztext.
+
+Vor 0.2.0 veröffentlichte Fassungen, einschließlich des Releases v0.1.0, wurden unter der MIT-Lizenz veröffentlicht und bleiben unter MIT verfügbar. Der Wechsel gilt nur für 0.2.0 und spätere Versionen.
+
+Fremdkomponenten behalten ihre eigenen Lizenzen: die gebündelten Three.js-Module ihre [Originallizenz](public/vendor/three-LICENSE), npm-Abhängigkeiten und Electron die jeweils mitgelieferten Lizenzen. Unabhängiges Community-Projekt, keine Verbindung zu OpenAI oder Anthropic.
