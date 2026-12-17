@@ -2,6 +2,14 @@
 
 Zwei Anbieter übernehmen vier Rollen. Ein Paar plant und prüft den Plan. Das zweite Paar setzt ihn um und prüft den Code. Die Rollen können beim nächsten Schritt wechseln.
 
+## Video der Desktop-App
+
+Ein kurzer Mitschnitt der arbeitenden Agenten, ihrer Datenströme und der Bedienknöpfe.
+
+[![Agent Control Center – Video](docs/media/agent-control-center-demo.jpg)](https://mariokowalski78.github.io/agent-control-center/demo/)
+
+[▶ Video](https://mariokowalski78.github.io/agent-control-center/demo/) · [MP4](https://mariokowalski78.github.io/agent-control-center/demo/agent-control-center-original.mp4)
+
 ![Zwei simulierte Aufgaben im Leitstand](docs/preview.png)
 
 ## Sofort ausprobieren

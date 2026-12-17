@@ -1,0 +1,39 @@
+name: Publish demo video page
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'docs/demo/**'
+      - 'docs/media/agent-control-center-demo.jpg'
+      - '.github/workflows/demo-page.yml'
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: demo-pages
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/configure-pages@v5
+      - name: Prepare original video
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p _site/demo
+          cp docs/demo/index.html _site/demo/
+          cp docs/media/agent-control-center-demo.jpg _site/demo/
+          gh release download v0.2.0 --pattern agent-control-center-original.mp4 --dir _site/demo
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - name: Deploy
+        id: deployment
+        uses: actions/deploy-pages@v4

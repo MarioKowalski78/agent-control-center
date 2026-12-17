@@ -2,6 +2,14 @@
 
 **Two providers, four roles, independent review.** A local desktop workbench for Windows, Linux and macOS for coding with Codex CLI and Claude Code. The interface shows who is working, what is waiting and which review is still open.
 
+## Watch the desktop app
+
+A short recording of the agents working, their activity streams and the control buttons.
+
+[![Agent Control Center – Video](docs/media/agent-control-center-demo.jpg)](https://mariokowalski78.github.io/agent-control-center/demo/)
+
+[▶ Video](https://mariokowalski78.github.io/agent-control-center/demo/) · [MP4](https://mariokowalski78.github.io/agent-control-center/demo/agent-control-center-original.mp4)
+
 [Deutsch](README.de.md) · [How to compare two and four roles](docs/comparison.md) · [AGPL-3.0-or-later](LICENSE)
 
 ![Two simulated tasks running in the orbital view](docs/preview.png)
