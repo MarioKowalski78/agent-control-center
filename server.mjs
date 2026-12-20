@@ -16,6 +16,7 @@ import { createPilotUsage } from "./pilot-usage.mjs";
 import { createDockerTests } from "./docker-tests.mjs";
 import { checksumProject } from "./tools/source-checksum.mjs";
 import { readClaudeAboToken } from "./claude-abo.mjs";
+import { withBrowserMcp } from "./browser-mcp.mjs";
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const publicDir = path.join(root, "public");
@@ -965,7 +966,7 @@ function commandFor(task, stage) {
     const connection = codingConnections()["claude-code"];
     return {
       bin: claudeBin,
-      args: ["-p", "--model", connection.model, "--effort", settings.claudeEffort, "--permission-mode", stage === "claude-plan-response" ? "plan" : "bypassPermissions", ...(stage === "claude-plan-response" ? [] : ["--dangerously-skip-permissions"]), "--verbose", "--output-format", "stream-json", prompt],
+      args: withBrowserMcp(["-p", "--model", connection.model, "--effort", settings.claudeEffort, "--permission-mode", stage === "claude-plan-response" ? "plan" : "bypassPermissions", ...(stage === "claude-plan-response" ? [] : ["--dangerously-skip-permissions"]), "--verbose", "--output-format", "stream-json", prompt], "claude", stage === "claude-plan-response" ? "inspect" : "implementation"),
       role: "Claude", connection
     };
   }
@@ -975,7 +976,7 @@ function commandFor(task, stage) {
   const connection = !isDeepseek && !escalated ? codingConnections().codex : null;
   return {
     bin: codexBin,
-    args: ["--ask-for-approval", "never", "--search", "exec", "--json", "--model", isDeepseek ? "deepseek-flash" : escalated ? "gpt-6.2-sol" : connection.model, ...codexApiConfig(connection?.access), "-c", "model_reasoning_effort=" + JSON.stringify(effort), "--sandbox", ["codex-plan-review", "codex-plan-confirm"].includes(stage) ? "read-only" : "danger-full-access", prompt],
+    args: withBrowserMcp(["--ask-for-approval", "never", "--search", "exec", "--json", ...(isDeepseek ? [] : ["--ignore-user-config"]), "--model", isDeepseek ? "deepseek-flash" : escalated ? "gpt-6.2-sol" : connection.model, ...codexApiConfig(connection?.access), "-c", "model_reasoning_effort=" + JSON.stringify(effort), "--sandbox", ["codex-plan-review", "codex-plan-confirm"].includes(stage) ? "read-only" : "danger-full-access", prompt], "codex", ["codex-plan-review", "codex-plan-confirm"].includes(stage) ? "inspect" : "implementation"),
     connection,
     effort,
     env: isDeepseek ? { ...process.env, CODEX_HOME: deepseekCodexHome } : process.env,
@@ -1069,12 +1070,12 @@ function advisorCommand(task, model, prompt) {
   const recipient = codingConnections()[model];
   if (isClaudeAdvisor(model)) return {
     bin: claudeBin,
-    args: ["-p", "--model", recipient.model, "--effort", recipient.effort, "--permission-mode", "plan", "--verbose", "--output-format", "stream-json", "--", prompt],
+    args: withBrowserMcp(["-p", "--model", recipient.model, "--effort", recipient.effort, "--permission-mode", "plan", "--verbose", "--output-format", "stream-json", "--", prompt], "claude", "inspect"),
     name: recipient.model, effort: recipient.effort
   };
   return {
     bin: codexBin,
-    args: ["--ask-for-approval", "never", "--search", "exec", "--json", "--model", recipient.model, ...codexApiConfig(recipient.access), "-c", "model_reasoning_effort=" + JSON.stringify(recipient.effort), "--sandbox", "read-only", prompt],
+    args: withBrowserMcp(["--ask-for-approval", "never", "--search", "exec", "--json", "--ignore-user-config", "--model", recipient.model, ...codexApiConfig(recipient.access), "-c", "model_reasoning_effort=" + JSON.stringify(recipient.effort), "--sandbox", "read-only", prompt], "codex", "inspect"),
     name: recipient.model, effort: recipient.effort
   };
 }
@@ -1672,7 +1673,7 @@ const measureFiles = async files => {
 };
 const testRunnerFiles = ["docker-tests.mjs", "source-snapshot.mjs"];
 const testRunnerRevision = await measureFiles(testRunnerFiles);
-const runtimeRevision = await measureFiles(["cli-launch.mjs", "providers.mjs", "manual-models.mjs", "model-access.mjs", "server.mjs", "model-catalog.mjs", "pilot.mjs", "pilot-usage.mjs", "claude-abo.mjs", "tools/source-checksum.mjs", ...testRunnerFiles]);
+const runtimeRevision = await measureFiles(["cli-launch.mjs", "providers.mjs", "manual-models.mjs", "model-access.mjs", "server.mjs", "model-catalog.mjs", "pilot.mjs", "pilot-usage.mjs", "browser-mcp.mjs", "claude-abo.mjs", "tools/source-checksum.mjs", ...testRunnerFiles]);
 const dockerTests = createDockerTests({ root, dataDir });
 const pilot = createPilot({
   readUsage: pilotUsage.read,

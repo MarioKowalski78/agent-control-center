@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@ag-ui/core": "^1.0.5",
+    "chrome-devtools-mcp": "1.17.0",
     "three": "^0.187.0",
     "xstate": "^5.33.5"
   },
@@ -32,6 +33,7 @@
     "files": [
       "LICENSE",
       "claude-abo.mjs",
+      "browser-mcp.mjs",
       "cli-launch.mjs",
       "controller.mjs",
       "controller-ui.js",

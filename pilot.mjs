@@ -10,6 +10,7 @@ import { promisify } from "node:util";
 import { claudeSetupTokenReason, readClaudeTerminalUsage, readCodexRateLimits } from "./pilot-usage.mjs";
 import { isClaudeAboToken } from "./claude-abo.mjs";
 import { codexApiConfig, modelEnvironment } from "./manual-models.mjs";
+import { browserMcp } from "./browser-mcp.mjs";
 
 const execFileAsync = promisify(execFile);
 
@@ -195,14 +196,15 @@ export async function pilotTransport(actor, phase, prompt, { coding, signal, onC
   const claudeAllowed = planning ? "Read,Glob,Grep"
     : write ? "Edit,Write,Bash(npm test),Bash(git diff*),Bash(git status*)" : "Bash(git diff*),Bash(git status*)";
   const accessCheck = phase === "access-check";
+  const browser = browserMcp(write ? "implementation" : "inspect");
   const args = openai
     ? ["--ask-for-approval", "never", "exec", "--json", "--ephemeral", "--ignore-user-config",
         ...(accessCheck ? ["--skip-git-repo-check"] : []),
         "--model", model || cli.model, "-c", `model_reasoning_effort=${JSON.stringify(cli.effort)}`,
-        ...codexApiConfig(cli.access), ...codexPermissions, prompt]
+        ...codexApiConfig(cli.access), ...codexPermissions, ...(accessCheck ? [] : browser.codexArgs), prompt]
     : ["-p", "--model", model || cli.model, "--effort", cli.effort, "--permission-mode", write ? "acceptEdits" : "plan",
-        "--restricted", "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence",
-        "--tools", accessCheck ? "" : claudeTools, ...(accessCheck ? [] : ["--allowedTools", claudeAllowed]),
+        "--restricted", ...(accessCheck ? ["--strict-mcp-config"] : browser.claudeArgs), "--disable-slash-commands", "--no-session-persistence",
+        "--tools", accessCheck ? "" : claudeTools, ...(accessCheck ? [] : ["--allowedTools", `${claudeAllowed},${browser.claudeTools}`]),
         "--verbose", "--output-format", "stream-json", "--", prompt];
   signal.throwIfAborted();
   return new Promise((resolve, reject) => {

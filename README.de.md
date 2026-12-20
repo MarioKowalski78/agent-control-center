@@ -1,5 +1,10 @@
 # Agent Control Center
 
+## Browser und DevTools für Agenten
+
+Nach `npm ci` nutzen die vier Rollen Chrome DevTools MCP. Installiere Chrome für die automatische Erkennung. Der Browser startet unsichtbar mit einem frischen, isolierten Profil. Planung und Prüfung untersuchen Seiten, Konsole und Netzwerk. Die Umsetzung kann zusätzlich Seiten bedienen und Performance messen. Persönliche Browserprofile bleiben ungenutzt. Mit `node tools/browser-mcp-smoke.mjs` prüfst du eine lokale Testseite.
+
+
 ChatGPT, Codex, Claude, Claude Code und manuell konfigurierte API- oder lokale Modelle können die vier Rollen übernehmen. Ein Paar plant und prüft den Plan. Das zweite Paar setzt ihn um und prüft den Code. Die Rollen können beim nächsten Schritt wechseln.
 
 ## Video der Desktop-App
