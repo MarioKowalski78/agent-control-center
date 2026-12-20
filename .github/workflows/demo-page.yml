@@ -23,14 +23,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/configure-pages@v5
-      - name: Prepare original video
+      - name: Prepare desktop demo
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p _site/demo
           cp docs/demo/index.html _site/demo/
           cp docs/media/agent-control-center-demo.jpg _site/demo/
-          gh release download v0.2.0 --pattern agent-control-center-original.mp4 --dir _site/demo
+          gh release download v0.2.0 --pattern agent-control-center-demo-de.mp4 --output _site/demo/agent-control-center-original.mp4
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site

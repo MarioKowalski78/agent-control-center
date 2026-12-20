@@ -11,7 +11,7 @@ ChatGPT, Codex, Claude, Claude Code und manuell konfigurierte API- oder lokale M
 
 ## Video der Desktop-App
 
-Ein kurzer Mitschnitt der arbeitenden Agenten, ihrer Datenströme und der Bedienknöpfe.
+In einer Minute siehst du die Übergabe zwischen Claude und Codex, die Modellwahl pro Rolle und die Einstellungen für lokale Server. Das Video ist ohne Ton.
 
 [![Agent Control Center – Video](docs/media/agent-control-center-demo.jpg)](https://mariokowalski78.github.io/agent-control-center/demo/)
 

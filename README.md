@@ -11,7 +11,7 @@ After `npm ci`, the four roles can use Chrome DevTools MCP. Install Chrome for a
 
 ## Watch the desktop app
 
-A short recording of the agents working, their activity streams and the control buttons.
+Watch the handoff between Claude and Codex, then see how to choose a model for each role and connect a local server. One minute, in German, without audio.
 
 [![Agent Control Center – Video](docs/media/agent-control-center-demo.jpg)](https://mariokowalski78.github.io/agent-control-center/demo/)
 
