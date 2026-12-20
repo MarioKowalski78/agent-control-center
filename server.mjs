@@ -2464,7 +2464,6 @@ const server = http.createServer(async (req, res) => {
         task.planReconciliation = null;
         task.planConsensus = false;
         task.planConsensusReport = null;
-        task.approvedPlan = null;
         await startRun(task, "claude-plan");
         await persistTask(task);
         return send(res, 202, task);
@@ -2499,7 +2498,11 @@ const server = http.createServer(async (req, res) => {
         await persistTask(task);
         return send(res, 200, task);
       }
-      const stage = input.stage === "codex-implement" && task.approvedPlanAt && task.approvedPlan ? "codex-implement" : task.resumeStage || task.activeStage || task.lastStage;
+      const resumeImplementation = input.stage === "codex-implement" && task.approvedPlanAt && (task.approvedPlan || task.description);
+      if (resumeImplementation && !task.approvedPlan) {
+        task.approvedPlan = "Bereits freigegebener ursprünglicher Auftrag:\n" + task.description;
+      }
+      const stage = resumeImplementation ? "codex-implement" : task.resumeStage || task.activeStage || task.lastStage;
       if (!stage) return send(res, 409, { error: "Der letzte Arbeitsschritt ist nicht gespeichert." });
       delete task.resumeStage;
       delete task.limitResume;
