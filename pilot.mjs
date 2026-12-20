@@ -9,6 +9,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { readClaudeTerminalUsage, readCodexRateLimits } from "./pilot-usage.mjs";
 import { isClaudeAboToken } from "./claude-abo.mjs";
+import { codexApiConfig, modelEnvironment } from "./manual-models.mjs";
 
 const execFileAsync = promisify(execFile);
 
@@ -75,8 +76,14 @@ export function pilotFailure(text, retryAt = null) {
   if (/permission denied|operation not permitted|EACCES|EPERM|permission_required/i.test(text)) {
     return { kind: "permission", message: "Ausführungsrecht fehlt. Prüfe die Werkzeugrechte der Rolle.", retryAt: null };
   }
-  if (/unauthori[sz]ed|not logged in|please (?:run \/login|log in)|login (?:expired|reached its time limit)|invalid.api.key|authentication|\b40[13]\b/i.test(text)) {
+  if (/unauthori[sz]ed|not logged in|please (?:run \/login|log in)|login (?:expired|reached its time limit)|invalid.api.key|authentication|failed to authenticate|oauth (?:session|token).*expired|could not be refreshed|Anmeldung oder Zugriffsberechtigung prüfen|\b40[13]\b/i.test(text)) {
     return { kind: "auth", message: "Anmeldung oder Zugriffsberechtigung prüfen.", retryAt: null };
+  }
+  if (/model[_ ]not[_ ]found|(?:selected|requested|specified) model.*(?:unavailable|not found|not exist|not available)|model.*(?:not supported|not available|not found|not exist).*|issue with the selected model|unknown model/i.test(text)) {
+    return { kind: "model", message: "Das gewählte Modell ist über diesen Zugang nicht verfügbar. Prüfe die Modellauswahl.", retryAt: null };
+  }
+  if (/ECONNREFUSED|connection refused|connection error|failed to connect|ENOTFOUND|connection reset|fetch failed/i.test(text)) {
+    return { kind: "connection", message: "Der Modellserver ist nicht erreichbar. Prüfe Adresse und Serverstatus.", retryAt: null };
   }
   return { kind: "error", message: "Die Instanz hat keinen verwertbaren Abschluss geliefert.", retryAt: null };
 }
@@ -94,11 +101,12 @@ export function pilotConnections(coding) {
     const cli = coding[actor];
     const isPlan = actor === "chatgpt" || actor === "claude";
     const tool = usesCodex(actor) ? "Codex CLI" : "Claude Code CLI";
-    return [actor, { configured: existsSync(cli.bin), transport: isPlan ? `${tool} · Planung` : tool, model: cli.model }];
+    return [actor, { configured: existsSync(cli.bin), transport: [tool, isPlan && "Planung", cli.access && "API"].filter(Boolean).join(" · "),
+      model: cli.model, selection: cli.selection || cli.model, access: Boolean(cli.access) }];
   }));
 }
 
-async function subscriptionEnvironment(env, cli, openai, signal) {
+export async function subscriptionEnvironment(env, cli, openai, signal) {
   const result = { ...env };
   for (const key of subscriptionOverrides) delete result[key];
   if (!openai && cli.readAboToken) {
@@ -136,18 +144,22 @@ async function ensureSubscription(cli, openai, env, signal) {
 
 export async function pilotConnectionStatus(coding) {
   const links = pilotConnections(coding);
-  const results = await Promise.all(["codex", "claude-code"].map(async actor => {
-    if (!links[actor].configured) return "CLI fehlt";
-    try {
-      const signal = AbortSignal.timeout(14_000);
-      const env = await subscriptionEnvironment(process.env, coding[actor], usesCodex(actor), signal);
-      await ensureSubscription(coding[actor], usesCodex(actor), env, signal);
-      return env.CLAUDE_CODE_OAUTH_TOKEN ? "Abo-Token aus Schlüsselbund geladen" : "Abo-Anmeldung bestätigt";
-    } catch (error) { return error?.failure?.message?.includes("Schlüsselbund")
-      ? error.failure.message : "Abo-Anmeldung nicht bestätigt"; }
+  const checks = new Map();
+  await Promise.all(Object.keys(links).map(async actor => {
+    if (!links[actor].configured) { links[actor].status = "CLI fehlt"; return; }
+    if (coding[actor].access) { links[actor].status = "API konfiguriert · Modell einzeln prüfen"; return; }
+    const provider = usesCodex(actor);
+    if (!checks.has(provider)) checks.set(provider, (async () => {
+      try {
+        const signal = AbortSignal.timeout(14_000);
+        const env = await subscriptionEnvironment(process.env, coding[actor], provider, signal);
+        await ensureSubscription(coding[actor], provider, env, signal);
+        return env.CLAUDE_CODE_OAUTH_TOKEN ? "Abo-Token aus Schlüsselbund geladen" : "Abo-Anmeldung bestätigt";
+      } catch (error) { return error?.failure?.message?.includes("Schlüsselbund")
+        ? error.failure.message : "Abo-Anmeldung nicht bestätigt"; }
+    })());
+    links[actor].status = await checks.get(provider);
   }));
-  links.chatgpt.status = links.codex.status = results[0];
-  links.claude.status = links["claude-code"].status = results[1];
   return links;
 }
 
@@ -172,21 +184,23 @@ export async function pilotTransport(actor, phase, prompt, { coding, signal, onC
   if (!existsSync(cli.bin)) {
     throw failed({ kind: "configuration", retryAt: null, message: "CLI fehlt. Prüfe die lokale Installation." });
   }
-  const childEnv = await subscriptionEnvironment(env, cli, openai, signal);
-  await ensureSubscription(cli, openai, childEnv, signal);
+  const childEnv = await modelEnvironment(env, cli, openai, signal, subscriptionEnvironment);
+  if (!cli.access) await ensureSubscription(cli, openai, childEnv, signal);
   const write = phase === "implementation";
   const planning = phase === "plan" || phase === "planReview";
   const codexPermissions = ["--sandbox", write ? "workspace-write" : "read-only"];
   const claudeTools = write ? "Read,Glob,Grep,Edit,Write,Bash" : planning ? "Read,Glob,Grep" : "Read,Glob,Grep,Bash";
   const claudeAllowed = planning ? "Read,Glob,Grep"
     : write ? "Edit,Write,Bash(npm test),Bash(git diff*),Bash(git status*)" : "Bash(git diff*),Bash(git status*)";
+  const accessCheck = phase === "access-check";
   const args = openai
     ? ["--ask-for-approval", "never", "exec", "--json", "--ephemeral", "--ignore-user-config",
+        ...(accessCheck ? ["--skip-git-repo-check"] : []),
         "--model", model || cli.model, "-c", `model_reasoning_effort=${JSON.stringify(cli.effort)}`,
-        ...codexPermissions, prompt]
+        ...codexApiConfig(cli.access), ...codexPermissions, prompt]
     : ["-p", "--model", model || cli.model, "--effort", cli.effort, "--permission-mode", write ? "acceptEdits" : "plan",
         "--restricted", "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence",
-        "--tools", claudeTools, "--allowedTools", claudeAllowed,
+        "--tools", accessCheck ? "" : claudeTools, ...(accessCheck ? [] : ["--allowedTools", claudeAllowed]),
         "--verbose", "--output-format", "stream-json", "--", prompt];
   signal.throwIfAborted();
   return new Promise((resolve, reject) => {
@@ -211,6 +225,12 @@ export async function pilotTransport(actor, phase, prompt, { coding, signal, onC
     function line(raw) {
       let event;
       try { event = JSON.parse(raw); } catch { return; }
+      if (event.is_api_error_message || event.isApiErrorMessage || event.error === "authentication_failed" || event.api_error_status >= 400) {
+        const content = Array.isArray(event.message?.content) ? event.message.content : [];
+        const detail = content.filter(part => part.type === "text").map(part => part.text).join(" ");
+        errors = [errors, event.error, event.api_error_status, detail].filter(Boolean).join(" ").slice(-12000);
+        failedResult = true;
+      }
       // Expose only tool categories and lifecycle, never command arguments or output.
       if (!openai && event.type === "assistant") {
         for (const part of event.message?.content || []) {
@@ -236,8 +256,8 @@ export async function pilotTransport(actor, phase, prompt, { coding, signal, onC
       }
       if (event.type === "result") {
         report = event.result || "";
-        failedResult = event.is_error === true;
-        if (event.is_error) errors = `${errors}\n${report}\n${(event.errors || []).join(" ")}`.slice(-12000);
+        failedResult ||= event.is_error === true || /^error/.test(event.subtype || "");
+        if (failedResult) errors = `${errors}\n${report}\n${(event.errors || []).join(" ")}`.slice(-12000);
       }
       if (event.type === "item.completed" && event.item?.type === "agent_message") report = event.item.text || "";
       if (event.type === "error" || event.type === "turn.failed") errors = (errors + raw).slice(-12000);
@@ -265,7 +285,8 @@ export async function pilotTransport(actor, phase, prompt, { coding, signal, onC
         if (!openai && !rejection && failure.kind === "limit") {
           onUsage?.(model || cli.model, { status: "rejected", resetsAt: Date.parse(failure.retryAt) / 1000 });
         }
-        if (failure.kind === "auth") failure.message = childEnv.CLAUDE_CODE_OAUTH_TOKEN
+        if (failure.kind === "auth" && cli.access) failure.message = "API-Zugang abgewiesen. Prüfe den Schlüssel für diesen Anbieter oder Server.";
+        else if (failure.kind === "auth") failure.message = childEnv.CLAUDE_CODE_OAUTH_TOKEN
           ? "Anthropic hat den Claude-Abo-Token abgewiesen. Richte den gemeinsamen Abo-Token neu ein."
           : `${pilotNames[actor]} ist über die CLI angemeldet, aber der Modellaufruf wurde abgewiesen. Versuche den Schritt erneut.`;
         return reject(failed(failure));
@@ -464,7 +485,7 @@ export async function writePilotNote(projectPath, note) {
 }
 
 function userClarifications(task) {
-  return (task.discussion || []).filter(entry => entry.role === "Du" && !entry.pilotApproval && !entry.storageAction).map(entry => entry.text);
+  return (task.discussion || []).filter(entry => entry.role === "Du" && !entry.pilotApproval && !entry.storageAction && !entry.directedAdvice).map(entry => entry.text);
 }
 
 function matchingTest(state, name) {
@@ -492,7 +513,7 @@ function promptFor(task, state, clarifications, availableTests, serviceStatus, t
   const currentResult = state.phase === "plan" && state.result || state.phase === "codeReview" && state.result;
   const results = state.testResults || [];
   const formatTest = result => {
-    const location = result.scope === "live-target" ? "Prüfbereich: laufendes Testsystem, Identität im Protokoll"
+    const location = result.scope === "live-target" ? "Prüfbereich: laufendes M4-Testsystem, Identität im Protokoll"
       : `Quellstand: ${result.checksum ? `sha256:${result.checksum} (${result.entries ?? "?"} Einträge)` : "nicht erfasst"}`;
     return `${result.actor} · ${result.name} · ${result.status} · ${result.at}\nProjekt: ${result.source || "unbekannt"}\nBefehl: ${result.command || "nicht gestartet"}\n${location}\nProtokoll: ${result.log || "unbekannt"}\n${result.tail || ""}`;
   };
@@ -508,7 +529,7 @@ function promptFor(task, state, clarifications, availableTests, serviceStatus, t
     "Arbeite lösungsorientiert. Bei einem Hindernis prüfe die Ursache einmal, wähle selbständig einen konkreten zulässigen Ersatzweg und nutze ihn, wenn er die Anforderung belegt. Führe unabhängige Teile weiter aus. Gib einen ungelösten Punkt erst nach Prüfung der verfügbaren Alternativen zurück und nenne dann, was konkret fehlt. Wiederhole einen Versuch nur, wenn sich eine dafür relevante Voraussetzung geändert hat.",
     "Prüfe die Gleichwertigkeit eines Tests pro Pflichtfall anhand von Prüfling und Quellstand, Ausgangszustand, Aktion und Reihenfolge, Beobachtung und Soll-Ergebnis. Wenn der Auftrag die Methode freilässt, wähle selbst einen verfügbaren Weg mit denselben Nachweisen. Beispielsweise kann ein automatisierter Browser dieselben UI- und Netzwerkereignisse belegen wie eine manuelle Browserprüfung. Ein Ersatz, der nur einen Teil belegt, zählt genau für diesen Teil. Eine vorgeschriebene Umgebung und ein beobachtbares Verhalten bleiben verbindlich.",
     testCommands && (Object.keys(testCommands).length
-      ? `Eingerichtete Docker-Testbefehle für dieses Projekt: ${Object.entries(testCommands).map(([name, command]) => `${name} = ${command}`).join(", ")}. Regression und allgemeine Browserprüfung sind netzwerkisoliert.`
+      ? `Eingerichtete Docker-Testbefehle für dieses Projekt: ${Object.entries(testCommands).map(([name, command]) => `${name} = ${command}`).join(", ")}.`
       : "Im Docker-Testdienst ist für dieses Projekt kein Testbefehl eingerichtet. Fordere keinen Docker-Test an. Nutze andere verfügbare, erlaubte Nachweise und benenne die danach noch fehlenden Pflichtnachweise."),
     availableTests.length && `Falls zusätzlich nötig, fordere einen verfügbaren Docker-Test in deiner Modellantwort als letzte eigene Zeile an: ${availableTests.map(name => `TEST AUSFÜHREN: ${name}`).join(" oder ")}. Der Agentendienst liest diese Zeile und führt den Test aus. Ein Shell-Befehl oder separates Modellwerkzeug ist dafür nicht nötig.`,
     ownTests.length && `Bereits für diese Rolle ausgeführt: ${ownTests.map(result => result.name).join(", ")}. Verwende die Ergebnisse im Abschlussbericht. Fordere diese Tests für denselben Quellstand nicht erneut an; nach einer Codeänderung darfst du sie für den neuen Quellstand erneut anfordern.`,
@@ -611,7 +632,7 @@ export function createPilot({ active, persist, isBusy, processAlive, selection, 
           (state.metrics ??= { modelCalls: 0, dockerRuns: 0, modelMs: 0 }).dockerRuns++;
           (task.discussion ??= []).push({ at: result.at, role: "System", text: `Docker-Test ${name} · ${actor}: ${
             result.status === "passed" ? "bestanden" : result.status === "failed" ? "fehlgeschlagen" : "nicht ausführbar"}.\n${
-            result.scope === "live-target" ? "Prüfbereich: laufendes Testsystem, Identität im Protokoll" : `Quellstand: ${result.checksum ? `sha256:${result.checksum} (${result.entries ?? "?"} Einträge)` : "nicht erfasst"}`}\n${result.log || ""}\n${result.tail || ""}` });
+            result.scope === "live-target" ? "Prüfbereich: laufendes M4-Testsystem, Identität im Protokoll" : `Quellstand: ${result.checksum ? `sha256:${result.checksum} (${result.entries ?? "?"} Einträge)` : "nicht erfasst"}`}\n${result.log || ""}\n${result.tail || ""}` });
           (state.testResults ??= []).push({ ...result, actor, ...(result.scope === "live-target" ? { step: state.step } : {}) });
           state.pendingReport = state.pendingTest.report || state.pendingReport || "";
           state.testTurnRuns = (state.testTurnRuns || 0) + 1;
@@ -999,10 +1020,10 @@ export function createPilot({ active, persist, isBusy, processAlive, selection, 
       const commands = await runTest.commandsFor?.(task.projectPath, task).catch(() => ({}));
       const name = "regression";
       if (isBusy(task)) return "In diesem Projekt arbeitet bereits eine Instanz.";
-      if (commands && !commands.regression) {
+      if (name === "regression" && (current.failure.kind !== "review" || commands && !commands.regression)) {
         return "Für dieses Projekt ist kein Docker-Regressionstest eingerichtet.";
       }
-      state.pendingTest = { name, onlyIfPassed: true };
+      state.pendingTest = { name, ...(name === "regression" ? { onlyIfPassed: true } : {}) };
       delete state.testRequests;
       state.testTurnRuns = 0;
       state.testTurnEvidence = [];

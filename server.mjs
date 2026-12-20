@@ -1,6 +1,7 @@
-import {spawnPromptCli} from "./cli-launch.mjs";
-import { validateProvider, listModels } from "./providers.mjs";
-import { localModels, modelOptionsFor, publishedModels } from "./model-catalog.mjs";
+import { validateProvider } from "./providers.mjs";
+import { catalogHomeFor, localModels, modelOptionsFor, publishedModels } from "./model-catalog.mjs";
+import { checkModelAccess } from "./model-access.mjs";
+import { codexApiConfig, compatibleManual, manualKey, modelEnvironment, newManualModel } from "./manual-models.mjs";
 import http from "node:http";
 import { mkdir, readFile, writeFile, appendFile, stat, rename, lstat, realpath, open, rm, cp } from "node:fs/promises";
 import { existsSync, realpathSync } from "node:fs";
@@ -10,19 +11,21 @@ import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import crypto from "node:crypto";
 import { isDeepStrictEqual, promisify } from "node:util";
-import { adviceFinding, canHandOff, createPilot, maxPlanRounds, mayConfirmPilotPlan, pilotClaudeUsage, pilotCodexUsage, pilotConnections, pilotConnectionStatus, pilotFailure, pilotRoles, pilotTransport, reportBriefGuidance, transitionStatus, writePilotNote } from "./pilot.mjs";
+import { adviceFinding, canHandOff, createPilot, maxPlanRounds, mayConfirmPilotPlan, pilotClaudeUsage, pilotCodexUsage, pilotConnections, pilotConnectionStatus, pilotFailure, pilotRoles, pilotTransport, reportBriefGuidance, subscriptionEnvironment, transitionStatus, writePilotNote } from "./pilot.mjs";
 import { createPilotUsage } from "./pilot-usage.mjs";
 import { createDockerTests } from "./docker-tests.mjs";
 import { checksumProject } from "./tools/source-checksum.mjs";
 import { readClaudeAboToken } from "./claude-abo.mjs";
+
 const root = path.dirname(fileURLToPath(import.meta.url));
 const publicDir = path.join(root, "public");
 const dataDir = path.resolve(process.env.ACC_DATA_DIR || path.join(root, "data"));
 const storeFile = path.join(dataDir, "tasks.json");
-const port = Number(process.env.PORT || 4417);
+const port = Number(process.env.PORT || 4317);
 const startedAt = new Date().toISOString();
 const runners = new Map();
 const advisorRuns = new Map();
+let accessCheckRunning = false;
 const consultationCallLimit = 12;
 const pendingMessages = new Set();
 const legacyStarting = new Map();
@@ -57,11 +60,13 @@ const planningOptions = {
   claudePlanEffort: modelOptions.claudeEffort
 };
 const baseModelOptions = { ...modelOptions, ...planningOptions };
-// Isolated test servers use their own catalogs and never contact providers.
-const catalogHome = process.env.ACC_ISOLATED === "1" ? dataDir : homedir();
+// The LaunchAgent stores runtime data outside the repository. That directory
+// is not the CLI home. Isolated servers still use their own catalogs.
+const catalogHome = catalogHomeFor(process.env, dataDir);
+const isolatedData = catalogHome === dataDir && Boolean(process.env.ACC_DATA_DIR);
 let catalog = await localModels(catalogHome);
 let releases = { status: "pending", names: [] };
-if (process.env.ACC_ISOLATED !== "1" || process.env.ACC_CHECK_RELEASES === "1") {
+if (!isolatedData || process.env.ACC_CHECK_RELEASES === "1") {
   void publishedModels().then(names => {
     releases = { names, status: names.length ? "ok" : "unavailable", checkedAt: new Date().toISOString() };
   });
@@ -70,6 +75,9 @@ const settingsFile = path.join(dataDir, "models.json");
 const providerFile = path.join(dataDir, "providers.json");
 let providers = {};
 if (existsSync(providerFile)) providers = JSON.parse(await readFile(providerFile,"utf8"));
+const manualFile = path.join(dataDir, "manual-models.json");
+let manualModels = await readFile(manualFile, "utf8").then(JSON.parse).catch(() => []);
+if (!Array.isArray(manualModels)) manualModels = [];
 const maxAdvisorMessageChars = 20_000;
 const maxAdvisorPromptChars = 60_000;
 const maxApprovedPlanChars = 38_000;
@@ -80,20 +88,19 @@ const planLine = /^[ \t>#*_`~+-]*(?:\d+\.[ \t]+)?[ \t*_`]*(?:Plan(?:[ \t]+Schrit
 const maxAdvisorPromptBytes = 120_000;
 let settings = Object.fromEntries(Object.entries(modelOptions).map(([key, values]) => [key, values[0]]));
 
-function onPath(name) {
-  return (process.env.PATH || "").split(path.delimiter).filter(path.isAbsolute)
-    .map(dir => path.join(dir, name)).find(file => existsSync(file));
-}
-const codexBin = process.env.CODEX_BIN || onPath(process.platform === "win32" ? "codex.exe" : "codex") || onPath("codex.cmd") || onPath("codex") || "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex";
-const claudeBin = process.env.CLAUDE_BIN || onPath(process.platform === "win32" ? "claude.exe" : "claude") || onPath("claude.cmd") || onPath("claude") || path.join(homedir(), ".local/bin/claude");
-const deepseekCodexHome = path.join(homedir(), ".agent-control-center/deepseek-codex");
+const codexBin = process.env.CODEX_BIN || "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex";
+const claudeBin = process.env.CLAUDE_BIN || path.join(process.env.HOME || "", ".local/bin/claude");
+// Isolated servers with an explicitly supplied CLI must never read the user's Keychain.
+const readServiceClaudeToken = process.env.ACC_DATA_DIR && process.env.CLAUDE_BIN
+  ? async () => null : readClaudeAboToken;
+const deepseekCodexHome = path.join(homedir(), ".agent-control-center", "deepseek-codex");
 // Planning/advisory calls can take longer than ordinary chat replies because
 // they include project memory and the current plan. Keep a generous bound so
 // a slow but healthy model call is not killed after two minutes.
 const advisorTimeoutMs = Math.max(120_000, Number(process.env.ACC_ADVISOR_TIMEOUT_MS) || 10 * 60_000);
 
 const roleContract = `Verbindliche Rollen im Agenten:
-- Der Benutzer ist Projektleiter. Er entscheidet über Produktziele und konstruktive Varianten, nicht über unnötige technische Einzelheiten.
+- Der Benutzer ist Projektleiter ohne technische oder Programmierkenntnisse. Er entscheidet über Produktziele und konstruktive Varianten, nicht über unnötige technische Einzelheiten.
 - Claude und Codex sind seine fachkundigen Berater. Erklärt Empfehlungen und Folgen in einfacher, verständlicher Sprache und sucht jeweils die fachlich beste, robuste Lösung. Bei echten Produkt- oder Konstruktionsalternativen zeigt Optionen und Auswirkungen und wartet auf die Entscheidung des Projektleiters.
 - Claude plant den nächsten konkreten Arbeitsschritt und seine Prüfkriterien. Nach Codex' Umsetzung prüft Claude Bericht, Änderungen und Belege, sagt klar, ob die Änderung nötig und korrekt war, und plant den nächsten Schritt.
 - Codex prüft zuerst Claudes Plan und nennt belegte Schwächen samt Verbesserungsvorschlag. Erst nach Freigabe durch den Benutzer setzt Codex den gewählten Plan um, testet und berichtet Claude genau, was geändert und geprüft wurde und was offen bleibt.
@@ -104,8 +111,10 @@ const roleContract = `Verbindliche Rollen im Agenten:
 const policy = `Arbeitsvertrag des lokalen Agent Control Center:
 - Du arbeitest im vom Benutzer angegebenen Projektordner.
 - Lies und befolge zuerst alle bereits vorhandenen Projektanweisungen, insbesondere AGENTS.md, CLAUDE.md, README-Dateien und dokumentierte Test-/Architekturregeln. Das Dashboard überschreibt oder verändert sie nicht.
-- Dieser Arbeitsvertrag ergänzt die Projektregeln nur um den Rollenablauf. Ersetzt eine Projektregel das ausdrücklich oder entsteht ein echter Widerspruch, ändere nichts in diesem Konfliktbereich. Beschreibe den Widerspruch klar im Abschluss und frage den Benutzer, welche Regel gelten soll.
-- Führe nur beauftragte Tests in der dafür vorgesehenen Testumgebung aus. Prüfrollen lassen den Produktcode unverändert. Verändere keine fremden Container, Konten oder Daten.
+- Dieser Arbeitsvertrag ergänzt die Projektregeln nur um den Rollenablauf und die Docker-Testautonomie. Ersetzt eine Projektregel das ausdrücklich oder entsteht ein echter Widerspruch, ändere nichts in diesem Konfliktbereich. Beschreibe den Widerspruch klar im Abschluss und frage den Benutzer, welche Regel gelten soll.
+- Docker Desktop ist das vollständige Testsystem. Du darfst darin ohne Rückfrage Container, Images, Volumes, Netzwerke, Compose-Konfigurationen, Testdatenbanken und Test-Abhängigkeiten erstellen, ändern, zurücksetzen und löschen.
+- In einer Prüfrolle darfst und sollst du alle nötigen Diagnose- und Testwerkzeuge verwenden: Docker/Compose, Pytest und andere Testsuites, Build- und Lint-Befehle, Browser-DevTools, Screenshots und Bildschirmaufnahmen der Testanwendung, Anwendungslogs, Netzwerkprotokolle sowie Testdatenbanken. Bildschirmmaterial dient ausschließlich lokaler Reproduktion und Fehlerdokumentation; veröffentliche oder versende es nicht. Für ein Review darfst du die Testumgebung verändern oder zurücksetzen, aber keinen Produktcode ändern; dokumentiere jede Reproduktion und ihr Ergebnis.
+- Für visuelle Webprüfungen steht der Docker-Runner \`tools/playwright-docker.sh\` bereit. Nutze ihn mit dem ausgewählten Projektordner, wenn Browser-Verhalten, Screenshots oder Videoaufnahmen relevant sind. Der Projektordner wird nur lesbar eingebunden; temporäre Tests, Screenshots und Videos liegen außerhalb des Projekts unter \`/private/tmp/agent-control-center-playwright/\`. Nenne ihre Pfade im Abschluss.
 - Du darfst bei technischem Bedarf online recherchieren, insbesondere in offizieller Dokumentation, Release Notes, Fehlerdatenbanken und Primärquellen. Bevorzuge aktuelle Primärquellen, nenne verwendete Quellen im Abschluss und übertrage dabei keine Secrets, Testdaten oder Projektinhalte an fremde Webdienste.
 - Du darfst keinen Zugriff auf Produktivsysteme, Produktionsdaten oder produktive Zugangsdaten verwenden.
 - Ändere oder ersetze keine bestehenden AGENTS.md, CLAUDE.md oder sonstigen Projektanweisungen.
@@ -113,8 +122,8 @@ const policy = `Arbeitsvertrag des lokalen Agent Control Center:
 - Dokumentiere im Abschluss: geänderte Dateien, Docker-Befehle, Testresultate, bestätigte Befunde und Restrisiken.`;
 
 async function init() {
-  await mkdir(dataDir, { recursive: true, mode: 0o700 });
-  if (!existsSync(storeFile)) await writeFile(storeFile, "[]\n", {mode:0o600});
+  await mkdir(dataDir, { recursive: true });
+  if (!existsSync(storeFile)) await writeFile(storeFile, "[]\n");
   const tasks = await load();
   const migrated = [];
   for (const task of tasks) {
@@ -350,7 +359,7 @@ function storageRequest(text) {
   return null;
 }
 function isUserClarification(entry) {
-  return entry.role === "Du" && !entry.storageAction;
+  return entry.role === "Du" && !entry.storageAction && !entry.directedAdvice;
 }
 async function saveOnRequest(task, kind, message) {
   if (kind === "pause") return savePause(task);
@@ -744,6 +753,23 @@ function implementationOffer(task) {
   const consensus = finalDiscussionPlan(task);
   return { consensus: Boolean(consensus), claudeAt: plan.claude.at, codexAt: plan.codex?.at || null, clarificationAfterPlan: entries.some((entry, index) => index > entries.lastIndexOf(plan.claude) && index < codexIndex && isUserClarification(entry)) };
 }
+function consultationResult(task) {
+  const entries = task.discussion || [];
+  const end = entries.findLastIndex(entry => entry.role === "System" && entry.consultationCalls);
+  const last = entries.at(-1);
+  if (last?.role === "Beratung" && last.answerTo && entries.some(entry => entry.messageId === last.answerTo && entry.directedAdvice)) return null;
+  if (last?.role === "Beratung" && last.answerTo && !/^(?:Aufruf fehlgeschlagen|Beratung unterbrochen):/.test(last.text || "")) {
+    if (task.consultationResultHandledAt && Date.parse(last.at) <= Date.parse(task.consultationResultHandledAt)) return null;
+    return { at: last.at, reports: [{ model: last.model, text: last.text }], consensus: false };
+  }
+  if (end < 0 || task.consultationResultHandledAt && Date.parse(entries[end].at) <= Date.parse(task.consultationResultHandledAt)) return null;
+  const start = entries.findLastIndex((entry, index) => index < end && isUserClarification(entry));
+  if (entries.findIndex((entry, index) => index > end && isUserClarification(entry)) >= 0) return null;
+  const reports = entries.slice(start + 1, end).filter(entry => entry.role === "Beratung" && entry.text);
+  if (!reports.length) return null;
+  return { at: entries[end].at, reports: reports.slice(-2).map(({model, text}) => ({model, text})),
+    consensus: Boolean(finalDiscussionPlan(task)) };
+}
 function discussionDecisionMemory(task) {
   const entries = task?.discussion || [];
   const selected = [];
@@ -936,18 +962,21 @@ function commandFor(task, stage) {
   const prompt = stagePrompt(task, stage);
   const isClaude = stage.startsWith("claude-");
   if (isClaude) {
+    const connection = codingConnections()["claude-code"];
     return {
       bin: claudeBin,
-      args: ["-p", "--model", settings.claudeModel, "--effort", settings.claudeEffort, "--permission-mode", "plan", "--tools", "Read,Glob,Grep", "--strict-mcp-config", "--verbose", "--output-format", "stream-json", prompt],
-      role: "Claude"
+      args: ["-p", "--model", connection.model, "--effort", settings.claudeEffort, "--permission-mode", stage === "claude-plan-response" ? "plan" : "bypassPermissions", ...(stage === "claude-plan-response" ? [] : ["--dangerously-skip-permissions"]), "--verbose", "--output-format", "stream-json", prompt],
+      role: "Claude", connection
     };
   }
   const isDeepseek = stage.startsWith("deepseek-");
   const escalated = stage === "codex-escalated";
   const effort = isDeepseek ? settings.deepseekEffort : escalated ? "high" : settings.codexEffort;
+  const connection = !isDeepseek && !escalated ? codingConnections().codex : null;
   return {
     bin: codexBin,
-    args: ["--ask-for-approval", "never", "--search", "exec", "--json", "--model", isDeepseek ? "deepseek-flash" : escalated ? "gpt-6.2-sol" : settings.codexModel, "-c", "model_reasoning_effort=" + JSON.stringify(effort), "--sandbox", ["codex-plan", "codex-plan-review", "codex-plan-confirm"].includes(stage) ? "read-only" : "workspace-write", prompt],
+    args: ["--ask-for-approval", "never", "--search", "exec", "--json", "--model", isDeepseek ? "deepseek-flash" : escalated ? "gpt-6.2-sol" : connection.model, ...codexApiConfig(connection?.access), "-c", "model_reasoning_effort=" + JSON.stringify(effort), "--sandbox", ["codex-plan-review", "codex-plan-confirm"].includes(stage) ? "read-only" : "danger-full-access", prompt],
+    connection,
     effort,
     env: isDeepseek ? { ...process.env, CODEX_HOME: deepseekCodexHome } : process.env,
     role: isDeepseek ? "DeepSeek Flash" : "Codex"
@@ -994,18 +1023,24 @@ function chatAction(state, message) {
   return "resume";
 }
 
+const advisorRoles = new Set(["chatgpt", "claude", "codex", "claude-code"]);
+const isClaudeAdvisor = role => role === "claude" || role === "claude-code";
+
 async function answerChat(task, input, res) {
+  const reply = (code, data) => res ? send(res, code, data) : { code, ...data };
   const id = task.id;
-  if (!["claude","codex"].includes(input.model) || typeof input.message !== "string" || !input.message.trim()) return send(res,400,{error:"Bitte Modell und Nachricht angeben."});
-  if (input.message.length > maxAdvisorMessageChars) return send(res,400,{error:`Die Nachricht ist zu lang (maximal ${maxAdvisorMessageChars.toLocaleString("de-DE")} Zeichen).`});
-  if (advisorRuns.has(id)) return send(res,409,{error:"Das Modell erstellt gerade eine Antwort."});
+  if (!advisorRoles.has(input.model) || typeof input.message !== "string" || !input.message.trim()) return reply(400,{error:"Bitte Empfänger und Nachricht angeben."});
+  if (input.message.length > maxAdvisorMessageChars) return reply(400,{error:`Die Nachricht ist zu lang (maximal ${maxAdvisorMessageChars.toLocaleString("de-DE")} Zeichen).`});
+  if (advisorRuns.has(id)) return reply(409,{error:"Das Modell erstellt gerade eine Antwort."});
   task.discussion ??= [];
   const existing = input.messageId && task.discussion.find(entry => entry.messageId === input.messageId);
-  if (existing && existing.text !== input.message.trim()) return send(res, 409, { error: "Nachrichtenkennung ist bereits vergeben." });
-  if (existing && task.discussion.some(entry => entry.answerTo === input.messageId)) return send(res, 200, { ok: true });
-  const question = existing || { at: new Date().toISOString(), role: "Du", text: input.message.trim(), messageId: input.messageId, advice: input.advice };
+  if (existing && existing.text !== input.message.trim()) return reply(409, { error: "Nachrichtenkennung ist bereits vergeben." });
+  if (existing && task.discussion.some(entry => entry.answerTo === input.messageId)) return reply(200, { ok: true });
+  const question = existing || { at: new Date().toISOString(), role: "Du", text: input.message.trim(), messageId: input.messageId, advice: input.advice,
+    ...(input.directRecipient ? { directedAdvice: true, recipient: input.model } : {}) };
   if (!existing) task.discussion.push(question);
-  const pending = {at:new Date().toISOString(),role:"Beratung",model:input.model === "claude" ? settings.claudeModel : settings.codexModel,effort:input.model === "claude" ? settings.claudeEffort : settings.codexEffort,text:""};
+  const recipient = codingConnections()[input.model];
+  const pending = {at:new Date().toISOString(),role:"Beratung",advisorRole:input.model,model:recipient.model,effort:recipient.effort,text:""};
   // Mark the model active before the first storage await. Clear must see
   // a request that has been admitted but has not spawned its CLI yet.
   const run = { task, pending };
@@ -1013,37 +1048,40 @@ async function answerChat(task, input, res) {
   try {
     await persistTask(task);
     const result = await askAdvisor(task,input.model,input.message.trim(),text => { pending.text = text; pending.updatedAt = new Date().toISOString(); }, child => { const active = advisorRuns.get(id); if (active) active.child = child; });
-    task.discussion.push({at:new Date().toISOString(),role:"Beratung",model:result.model,effort:result.effort,text:result.answer,answerTo:input.messageId});
+    task.discussion.push({at:new Date().toISOString(),role:"Beratung",advisorRole:input.model,model:result.model,effort:result.effort,text:result.answer,answerTo:input.messageId});
+    if (existing?.queuedAdvisor) existing.queuedAdvisor = false;
     run.finishing = true;
     await persistTask(task);
-    const delegated = await delegateFinding(task, run, result.answer, question.text);
-    return send(res, delegated ? 202 : 200, { ok: true, action: delegated ? "handoff" : "advice" });
+    const delegated = question.directedAdvice ? false : await delegateFinding(task, run, result.answer, question.text);
+    return reply(delegated ? 202 : 200, { ok: true, action: delegated ? "handoff" : "advice" });
   } catch(error) {
-    task.discussion.push({at:new Date().toISOString(),role:"Beratung",model:input.model === "claude" ? settings.claudeModel : settings.codexModel,text:`Aufruf fehlgeschlagen: ${error.message}`});
+    if (existing?.queuedAdvisor) existing.queuedAdvisor = false;
+    task.discussion.push({at:new Date().toISOString(),role:"Beratung",advisorRole:input.model,model:recipient.model,text:`Aufruf fehlgeschlagen: ${error.message}`});
     run.finishing = true;
     await persistTask(task);
-    return send(res,502,{error:error.message});
+    return reply(502,{error:error.message});
   } finally {
     if (advisorRuns.get(id) === run) advisorRuns.delete(id);
   }
 }
 
 function advisorCommand(task, model, prompt) {
-  if (model === "claude") return {
+  const recipient = codingConnections()[model];
+  if (isClaudeAdvisor(model)) return {
     bin: claudeBin,
-    args: ["-p", "--model", settings.claudeModel, "--effort", settings.claudeEffort, "--permission-mode", "plan", "--verbose", "--output-format", "stream-json", prompt],
-    name: settings.claudeModel, effort: settings.claudeEffort
+    args: ["-p", "--model", recipient.model, "--effort", recipient.effort, "--permission-mode", "plan", "--verbose", "--output-format", "stream-json", "--", prompt],
+    name: recipient.model, effort: recipient.effort
   };
   return {
     bin: codexBin,
-    args: ["--ask-for-approval", "never", "--search", "exec", "--json", "--model", settings.codexModel, "-c", "model_reasoning_effort=" + JSON.stringify(settings.codexEffort), "--sandbox", "read-only", prompt],
-    name: settings.codexModel, effort: settings.codexEffort
+    args: ["--ask-for-approval", "never", "--search", "exec", "--json", "--model", recipient.model, ...codexApiConfig(recipient.access), "-c", "model_reasoning_effort=" + JSON.stringify(recipient.effort), "--sandbox", "read-only", prompt],
+    name: recipient.model, effort: recipient.effort
   };
 }
 function advisorPrompt(task, model, message, maxWords, isConsultation) {
   const entries = task.discussion || [];
   const latestUser = entries.findLast(isUserClarification);
-  const otherModel = model === "claude" ? /gpt|codex|deepseek/i : /claude|sonnet|opus|haiku/i;
+  const otherModel = isClaudeAdvisor(model) ? /gpt|codex|deepseek/i : /claude|sonnet|opus|haiku/i;
   const peer = entries.findLast(entry => entry.role === "Beratung" && otherModel.test(entry.model || "")
     && !/^(?:Aufruf fehlgeschlagen|Beratung unterbrochen):/.test(entry.text || ""));
   const boundary = entries.findLastIndex(entry => entry.role === "System" && (entry.consultationCalls || /Beratung ist nach .* beendet/i.test(entry.text || "")));
@@ -1090,8 +1128,9 @@ function advisorPrompt(task, model, message, maxWords, isConsultation) {
 async function askAdvisor(task, model, message, onUpdate = () => {}, onChild = () => {}, maxWords = 220, isConsultation = false) {
   const prompt = advisorPrompt(task, model, message, maxWords, isConsultation);
   const {bin,args,name,effort} = advisorCommand(task, model, prompt);
+  const env = await modelEnvironment(process.env, codingConnections()[model], !isClaudeAdvisor(model), undefined, subscriptionEnvironment);
   return await new Promise((resolve,reject) => {
-    const child = spawnPromptCli(bin,args,{cwd:task.projectPath,env:process.env,stdio:["ignore","pipe","pipe"]});
+    const child = spawn(bin,args,{cwd:task.projectPath,env,stdio:["ignore","pipe","pipe"]});
     onChild(child);
     let stdout="", stderr="", buffer="", answer="", ended=false;
     let resultError;
@@ -1104,13 +1143,19 @@ async function askAdvisor(task, model, message, onUpdate = () => {}, onChild = (
     }
     function event(line) {
       let data; try { data=JSON.parse(line); } catch { return; }
-      if (model === "claude") {
+      if (isClaudeAdvisor(model)) {
         const info = data.rate_limit_info ?? data.api_error_params?.rate_limit_info;
-        if (info) pilotUsage.recordClaude(settings.claudeModel, info);
+        if (info) pilotUsage.recordClaude(name, info);
         if (info?.status === "rejected") rejectedLimit = info;
       }
-      if (data.is_error === true || data.is_api_error_message === true || data.api_error_status >= 400) {
-        resultError = [data.api_error, data.api_error_status, data.result].filter(Boolean).join(" ");
+      if (data.is_error === true || data.is_api_error_message === true || data.isApiErrorMessage === true ||
+          data.error === "authentication_failed" || data.api_error_status >= 400 ||
+          data.type === "result" && /^error/.test(data.subtype || "")) {
+        const apiText = ((data.is_api_error_message || data.isApiErrorMessage || data.error === "authentication_failed") && Array.isArray(data.message?.content))
+          ? data.message.content.filter(block => block.type === "text").map(block => block.text).join(" ") : "";
+        const detail = [data.error, data.api_error, data.api_error_status, apiText, data.result,
+          ...(Array.isArray(data.errors) ? data.errors : [])].filter(Boolean).join(" ");
+        resultError = [resultError, detail].filter(Boolean).join(" ").slice(-4000);
         return;
       }
       if (data.type === "stream_event" && data.event?.delta?.type === "text_delta") {
@@ -1138,7 +1183,9 @@ async function askAdvisor(task, model, message, onUpdate = () => {}, onChild = (
       if (rejectedLimit || resultError !== undefined || code !== 0) {
         const seconds = rejectedLimit?.resetsAt;
         const retryAt = Number.isFinite(seconds) && seconds > 0 && seconds <= 8.64e12 ? new Date(seconds * 1000).toISOString() : null;
-        const failure = pilotFailure(`${rejectedLimit ? "rate_limit " : ""}${resultError ?? (stderr || stdout)}`, retryAt);
+        // Claude can put the authentication error in an assistant event and
+        // emit an empty error result afterward. Classify the whole failed stream.
+        const failure = pilotFailure(`${rejectedLimit ? "rate_limit " : ""}${resultError || ""}\n${stderr}\n${stdout}`, retryAt);
         if (failure.kind === "limit") {
           const label = /five_hour|5[- ]hour/i.test(rejectedLimit?.rateLimitType || resultError || "") ? "5-Stunden-Limit"
             : /^seven_day/.test(rejectedLimit?.rateLimitType || "") ? "7-Tage-Limit" : "Nutzungslimit";
@@ -1169,12 +1216,15 @@ async function startRun(task, stage) {
 async function startLegacyRun(task, stage) {
   if (/implement|fix|escalated/.test(stage) && !liveChanges.has(task.id)) await beginLiveChanges(task);
   if (liveChanges.has(task.id)) startLiveChangePolling(task.id);
-  const { bin, args, role, env, effort } = commandFor(task, stage);
+  const { bin, args, role, env, effort, connection } = commandFor(task, stage);
+  const childEnv = role === "Claude" || role === "Codex"
+    ? await modelEnvironment(process.env, connection || { readAboToken: readServiceClaudeToken }, role === "Codex", undefined, subscriptionEnvironment)
+    : env || process.env;
   const runId = crypto.randomUUID();
   const runDirectory = path.join(dataDir, "runs", task.id);
   await mkdir(runDirectory, { recursive: true });
   const traceFile = path.join(runDirectory, `${runId}.jsonl`);
-  const child = spawnPromptCli(bin, args, { cwd: task.projectPath, env: env || process.env, stdio: ["ignore", "pipe", "pipe"], detached: process.platform !== "win32", windowsHide:true });
+  const child = spawn(bin, args, { cwd: task.projectPath, env: childEnv, stdio: ["ignore", "pipe", "pipe"], detached: true });
   child.runId = runId;
   child.traceFile = traceFile;
   child.stage = stage;
@@ -1220,7 +1270,7 @@ async function startLegacyRun(task, stage) {
     }
   };
   const onData = (stream) => (chunk) => { noteOutput(stream === "System" ? "stderr" : "stdout", chunk); pushLog(task, `${role} ${stream}`, chunk.toString()); };
-  let buffer = "", report = "", errors = "";
+  let buffer = "", report = "", errors = "", providerMessage = "";
   function eventLine(line) {
     let event;
     try { event = JSON.parse(line); } catch { return; }
@@ -1239,7 +1289,10 @@ async function startLegacyRun(task, stage) {
     }
     if (event.type === "assistant") {
       for (const block of event.message?.content || []) {
-        if (block.type === "text") pushLog(task, role, block.text);
+        if (block.type === "text") {
+          if (/hit your .*limit|rate.limit|usage.limit|quota.exceeded|authentication_error/i.test(block.text || "")) providerMessage = block.text.slice(-4000);
+          pushLog(task, role, block.text);
+        }
         if (block.type === "tool_use") {
           const detail = block.input?.file_path || block.input?.command || block.input?.pattern || "";
           const activity = [block.name, detail].filter(Boolean).join(" · ");
@@ -1292,7 +1345,7 @@ async function startLegacyRun(task, stage) {
     task.lastRunInfo = task.runInfo;
     task.runInfo = null;
     if (buffer) eventLine(buffer);
-    const failure = errors;
+    const failure = [errors, providerMessage].filter(Boolean).join("\n");
     if (report && !task.logs.slice(-3).some(entry => entry.role === role && entry.text === report)) pushLog(task, role, report);
     let next;
     const supervisorFailure = endReason === "process-missing" || endReason === "close-timeout";
@@ -1306,7 +1359,10 @@ async function startLegacyRun(task, stage) {
     else if (child.stopRequested || task.stopRequested || signal) task.status = "Gestoppt";
     else if (code !== 0) {
       task.status = "Fehler";
-      pushLog(task, "System", failure || "Agent abgebrochen.");
+      task.resumeStage = stage;
+      const classified = pilotFailure(failure);
+      const reset = classified.retryAt ? ` Erneut verfügbar ab ${new Intl.DateTimeFormat("de-DE", { timeZone: "Europe/Berlin", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(classified.retryAt))} Uhr (Europe/Berlin).` : "";
+      pushLog(task, "System", classified.kind === "limit" ? `${role}: Nutzungslimit erreicht.${reset}` : failure || "Agent abgebrochen.");
       if (role === "Codex" && /usage.limit|rate.limit|insufficient_quota|quota.exceeded/i.test(failure)) next = "deepseek-implement";
     } else if (report.startsWith("ENTSCHEIDUNG ERFORDERLICH")) {
       task.pendingDecision = extractDecision(report);
@@ -1377,7 +1433,7 @@ async function startLegacyRun(task, stage) {
     const interrupted = supervisorFailure || child.stopRequested || task.stopRequested || signal || code !== 0;
     (task.reports ??= []).push({
       at: new Date().toISOString(), stage, role, model:usedModel, effort:usedEffort,
-      text: interrupted ? `Der Lauf wurde ${child.stopRequested || signal ? "gestoppt" : "mit einem Fehler beendet"}. Ein vollständiger Abschlussbericht fehlt. Diagnose: ${task.lastRunInfo?.traceFile || "kein Laufprotokoll"}.` :
+      text: interrupted ? (pilotFailure(failure).kind === "limit" ? `${role}: Nutzungslimit erreicht. Der Schritt kann fortgesetzt werden.` : `Der Lauf wurde ${child.stopRequested || signal ? "gestoppt" : "mit einem Fehler beendet"}. Ein vollständiger Abschlussbericht fehlt. Diagnose: ${task.lastRunInfo?.traceFile || "kein Laufprotokoll"}.`) :
         report.startsWith("ENTSCHEIDUNG ERFORDERLICH") && task.pendingDecision ? task.pendingDecision.question :
         report || "Der Agent hat keinen Abschlussbericht geliefert."
     });
@@ -1544,16 +1600,32 @@ async function checkTaskStatus(task, tasks) {
   }
 }
 
+const roleModelFields = { chatgpt: "chatgptModel", codex: "codexModel", claude: "claudePlanModel", "claude-code": "claudeModel" };
+function editableModels() {
+  const options = modelOptionsFor(baseModelOptions, catalog);
+  for (const [actor, field] of Object.entries(roleModelFields)) {
+    options[field] = [...options[field], ...manualModels.filter(entry => compatibleManual(entry, actor)).map(entry => entry.key)];
+  }
+  return options;
+}
+function selectConnection(cli, actor, selection) {
+  const { access: _access, ...base } = cli;
+  if (!manualKey(selection)) return { ...base, model: selection, selection };
+  const entry = manualModels.find(item => item.key === selection && compatibleManual(item, actor));
+  if (!entry) throw new Error("Manuelles Modell ist für diese Rolle nicht verfügbar.");
+  return { ...base, model: entry.model, selection, access: entry };
+}
 function codingConnections(cwd) {
+  const project = cwd && existsSync(cwd) ? realpathSync(cwd) : null;
   const codex = { bin: codexBin, model: settings.codexModel, effort: settings.codexEffort, cwd };
-  const claudeCode = { bin: claudeBin, model: settings.claudeModel, effort: settings.claudeEffort, cwd, readAboToken: readClaudeAboToken };
+  const claudeCode = { bin: claudeBin, model: settings.claudeModel, effort: settings.claudeEffort, cwd, readAboToken: readServiceClaudeToken };
   const connections = {
     codex, "claude-code": claudeCode,
     chatgpt: { ...codex, model: settings.chatgptModel || process.env.ACC_CHATGPT_MODEL || codex.model, effort: settings.chatgptEffort || codex.effort },
     claude: { ...claudeCode, model: settings.claudePlanModel || process.env.ACC_CLAUDE_PLAN_MODEL || claudeCode.model, effort: settings.claudePlanEffort || claudeCode.effort }
   };
-  for (const [role, provider] of Object.entries(providers)) if (connections[role]) connections[role].provider = provider;
-  return connections;
+  return Object.fromEntries(Object.entries(connections).map(([actor, cli]) =>
+    [actor, selectConnection(cli, actor, settings[roleModelFields[actor]] || cli.model)]));
 }
 function pilotProcessAlive(pid) {
   try { process.kill(process.platform === "win32" ? pid : -pid, 0); return true; } catch (error) { return error.code === "EPERM"; }
@@ -1579,14 +1651,14 @@ const measureFiles = async files => {
 };
 const testRunnerFiles = ["docker-tests.mjs", "source-snapshot.mjs"];
 const testRunnerRevision = await measureFiles(testRunnerFiles);
-const runtimeRevision = await measureFiles(["cli-launch.mjs", "providers.mjs", "server.mjs", "model-catalog.mjs", "pilot.mjs", "pilot-usage.mjs", "claude-abo.mjs", "tools/source-checksum.mjs", ...testRunnerFiles]);
+const runtimeRevision = await measureFiles(["cli-launch.mjs", "providers.mjs", "manual-models.mjs", "model-access.mjs", "server.mjs", "model-catalog.mjs", "pilot.mjs", "pilot-usage.mjs", "claude-abo.mjs", "tools/source-checksum.mjs", ...testRunnerFiles]);
 const dockerTests = createDockerTests({ root, dataDir });
 const pilot = createPilot({
   readUsage: pilotUsage.read,
   active: advisorRuns,
   persist: persistTask,
   processAlive: pilotProcessAlive,
-  selection: () => Object.fromEntries(Object.entries(pilotConnections(codingConnections())).map(([actor, link]) => [actor, link.model])),
+  selection: () => Object.fromEntries(Object.entries(codingConnections()).map(([actor, link]) => [actor, link.selection])),
   effortSelection: () => Object.fromEntries(Object.entries(codingConnections()).map(([actor, link]) => [actor, link.effort])),
   isBusy: projectBusy,
   runTest: dockerTests,
@@ -1598,13 +1670,13 @@ const pilot = createPilot({
     } catch { return null; }
   },
   serviceStatus: { startedAt, pid: process.pid, runtimeRevision },
-  checksumSource: projectPath => checksumProject(projectPath),
+  checksumSource: (projectPath, task) => checksumProject(projectPath),
   writeNote: writePilotNote,
   transport: async (actor, phase, prompt, { task, ...options }) => {
     const coding = codingConnections(task.projectPath);
-    if (coding[actor] && options.model) coding[actor].model = options.model;
+    if (coding[actor] && options.model) coding[actor] = selectConnection(coding[actor], actor, options.model);
     if (coding[actor] && options.effort) coding[actor].effort = options.effort;
-    const transportOptions = { ...options, coding, onUsage: pilotUsage.recordClaude,
+    const transportOptions = { ...options, model: coding[actor].model, coding, onUsage: pilotUsage.recordClaude,
       onActivity: activity => {
         const entry = { at: new Date().toISOString(), taskId: task.id, actor, phase, ...activity };
         const file = path.join(dataDir, "tool-activity.jsonl");
@@ -1640,6 +1712,12 @@ const deferredActions = setInterval(async () => {
   try {
     const tasks = await load();
     for (const task of tasks) {
+      const queued = task.discussion?.find(entry => entry.queuedAdvisor && advisorRoles.has(entry.recipient));
+      if (queued && !projectBusy(task)) {
+        void answerChat(task, { model: queued.recipient, message: queued.text, messageId: queued.messageId, advice: true })
+          .catch(error => console.error("Rückfrage konnte nicht verarbeitet werden:", error.code || "storage"));
+        continue;
+      }
       if (task.statusCheckQueuedAt && taskCache.find(entry => entry.id === task.id)?.statusCheckQueuedAt === task.statusCheckQueuedAt && !projectBusy(task)) {
         await checkTaskStatus(task, tasks);
         continue;
@@ -1722,23 +1800,38 @@ const server = http.createServer(async (req, res) => {
   let ownsClear = false;
   try {
     const url = new URL(req.url, `http://${req.headers.host}`);
-    const localHosts = [`127.0.0.1:${port}`, `localhost:${port}`];
-    if (!localHosts.includes(req.headers.host) || (req.headers.origin && !localHosts.some(host => req.headers.origin === "http://" + host))) {
-      return send(res, 403, {error:"Nur lokaler Zugriff ist erlaubt."});
-    }
     if (req.method === "POST" && url.pathname === "/api/restart") {
       if (![`http://127.0.0.1:${port}`, `http://localhost:${port}`].includes(req.headers.origin)) {
         return send(res, 403, { error: "Starte den Agenten direkt aus der lokalen Oberfläche neu." });
       }
-      if (restartInProgress || clearInProgress || admittedWrites || runners.size || advisorRuns.size ||
+      if (restartInProgress || clearInProgress || admittedWrites || accessCheckRunning || runners.size || advisorRuns.size ||
           finalizingRuns.size || legacyStarting.size) {
         return send(res, 409, { error: "Der Agent arbeitet gerade. Starte ihn neu, sobald die Arbeit abgeschlossen oder pausiert ist." });
       }
-      if (!process.connected) return send(res, 503, {error:"Für den Neustart den Dienst mit npm start betreiben."});
+      if (process.send) {
+        restartInProgress = true;
+        try { await saveQueue; }
+        catch { restartInProgress = false; return send(res, 503, { error: "Der Arbeitsstand konnte nicht gespeichert werden." }); }
+        res.once("finish", () => setTimeout(() => process.exit(75), 50));
+        return send(res, 202, { pid: process.pid, startedAt });
+      }
+      if (process.platform !== "darwin") return send(res, 503, { error: "Der Neustartknopf braucht den macOS-Dienst des Agenten." });
       restartInProgress = true;
-      try { await saveQueue; }
-      catch (error) { restartInProgress = false; throw error; }
-      res.once("finish", () => process.exit(75));
+      const label = "org.agentcontrolcenter.agent-control-center";
+      const service = `gui/${process.getuid()}/${label}`;
+      try {
+        const { stdout } = await execFileAsync("/bin/launchctl", ["list", label], { timeout: 3000 });
+        if (Number(/"PID"\s*=\s*(\d+)/.exec(stdout)?.[1]) !== process.pid) throw new Error("Dienst-PID stimmt nicht überein");
+        await saveQueue;
+      } catch {
+        restartInProgress = false;
+        return send(res, 503, { error: "Der Agent konnte den macOS-Dienst oder seinen gespeicherten Stand nicht prüfen." });
+      }
+      res.once("finish", () => {
+        void execFileAsync("/bin/launchctl", ["kickstart", "-k", service], { timeout: 15_000 })
+          .catch(error => console.error("Agenten-Neustart fehlgeschlagen:", error.message))
+          .finally(() => { restartInProgress = false; });
+      });
       return send(res, 202, { pid: process.pid, startedAt });
     }
     if (req.method === "POST" && restartInProgress) return send(res, 409, { error: "Der Agent startet gerade neu." });
@@ -1763,7 +1856,7 @@ const server = http.createServer(async (req, res) => {
         runtimeRevision,
         pid: process.pid,
         tasks: tasks.length,
-        activeRuns: runners.size + advisorRuns.size
+        activeRuns: runners.size + advisorRuns.size + Number(accessCheckRunning)
       });
     }
     if (url.pathname === "/api/providers" && req.method === "GET") return send(res,200,providers);
@@ -1788,7 +1881,7 @@ const server = http.createServer(async (req, res) => {
       const current = await localModels(catalogHome);
       if (current.claude) catalog.claude = current.claude;
       if (current.codex.length) catalog.codex = current.codex;
-      const editableModelOptions = modelOptionsFor(baseModelOptions, catalog, releases.names);
+      const editableModelOptions = editableModels();
       if (req.method === "POST") {
         const input = await body(req);
         const selected = Object.entries(input || {});
@@ -1805,11 +1898,87 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { settings: {
         ...settings, chatgptModel: chatgpt.model, chatgptEffort: chatgpt.effort,
         claudePlanModel: claude.model, claudePlanEffort: claude.effort
-      }, options: editableModelOptions, releases, paid: catalog.claude?.paid || [],
+      }, options: editableModelOptions, manualModels, releases, paid: catalog.claude?.paid || [],
         catalogAt: catalog.claude?.fetchedAt || null });
+    }
+    if (req.method === "POST" && ["/api/model-registry", "/api/model-registry/key"].includes(url.pathname)) {
+      if (![`http://127.0.0.1:${port}`, `http://localhost:${port}`].includes(req.headers.origin)) {
+        return send(res, 403, { error: "Bitte nutze die lokale Oberfläche." });
+      }
+      if (url.pathname.endsWith("/key")) {
+        if (process.platform !== "darwin") return send(res, 503, { error: "Schlüsselbund-Einrichtung braucht macOS." });
+        try {
+          const entry = req.accBody?.key ? manualModels.find(m => m.key === req.accBody.key) : null;
+          if (req.accBody?.key && !entry?.serverKey) return send(res, 400, { error: "Kein Server-Schlüssel für diesen Eintrag." });
+          const script = path.join(root, "tools/api-schluessel-einrichten.command");
+          const quoted = "'" + script.replaceAll("'", "'\\''") + "'";
+          const command = quoted + (entry?.serverKey ? " " + entry.serverKey : "");
+          await execFileAsync("/usr/bin/osascript", ["-e", 'tell application "Terminal" to do script ' + JSON.stringify(command)], { timeout: 10000 });
+          return send(res, 200, { ok: true });
+        } catch { return send(res, 503, { error: "Anmeldeterminal konnte nicht geöffnet werden." }); }
+      }
+      let entry;
+      try { entry = newManualModel(req.accBody); }
+      catch (error) { return send(res, 400, { error: error.message }); }
+      return await enqueueSave(async () => {
+        const duplicate = manualModels.find(item => item.provider === entry.provider && item.model === entry.model && item.baseUrl === entry.baseUrl);
+        if (duplicate) return send(res, 409, { error: "Dieses Modell ist bereits eingetragen." });
+        const updated = [...manualModels, entry];
+        await writeFile(manualFile, JSON.stringify(updated), { mode: 0o600 });
+        manualModels = updated;
+        return send(res, 200, { entry });
+      });
+    }
+    if (req.method === "POST" && ["/api/models/check", "/api/models/login"].includes(url.pathname)) {
+      if (![`http://127.0.0.1:${port}`, `http://localhost:${port}`].includes(req.headers.origin)) {
+        return send(res, 403, { error: "Bitte nutze die lokale Oberfläche." });
+      }
+      const { actor, model, provider } = req.accBody || {};
+      if (url.pathname.endsWith("/login")) {
+        if (process.platform !== "darwin" || !["claude", "codex"].includes(provider)) {
+          return send(res, 400, { error: "Dieser Anmeldeweg ist nicht verfügbar." });
+        }
+        if (process.env.CODEX_BIN || process.env.CLAUDE_BIN) {
+          return send(res, 409, { error: "Für eine abweichende CLI-Installation bitte deren Anmeldung im Terminal verwenden." });
+        }
+        const script = path.join(root, "tools", provider === "claude" ? "claude-abo-einrichten.command" : "codex-abo-einrichten.command");
+        try {
+          await execFileAsync("/usr/bin/open", ["-a", "Terminal", script], { timeout: 10000 });
+          return send(res, 200, { ok: true });
+        } catch {
+          return send(res, 503, { error: "Das Anmeldeterminal konnte nicht geöffnet werden." });
+        }
+      }
+      const fields = { chatgpt: "chatgptModel", codex: "codexModel", claude: "claudePlanModel", "claude-code": "claudeModel" };
+      if (!Object.hasOwn(fields, actor)) return send(res, 400, { error: "Unbekannte Rolle." });
+      const current = await localModels(catalogHome);
+      if (current.claude) catalog.claude = current.claude;
+      if (current.codex.length) catalog.codex = current.codex;
+      const options = editableModels();
+      if (!options[fields[actor]].includes(model)) return send(res, 400, { error: "Modell ist nicht im lokalen Abo-Katalog." });
+      if (accessCheckRunning || clearInProgress) return send(res, 409, { error: "Eine Zugangsprüfung oder Bereinigung läuft bereits." });
+      accessCheckRunning = true;
+      try {
+        const coding = codingConnections();
+        coding[actor] = selectConnection(coding[actor], actor, model);
+        const result = await checkModelAccess(actor, coding[actor].model, coding);
+        return send(res, 200, { ...result, actor, model });
+      } finally { accessCheckRunning = false; }
     }
     if (url.pathname === "/api/pilot" && req.method === "GET") {
       return send(res, 200, await pilotConnectionStatus(codingConnections()));
+    }
+    if (url.pathname === "/api/claude/check" && req.method === "POST") {
+      // The fixed probe never includes a stored task or project context.
+      const probe = { id: "claude-check", title: "Funktionsprüfung", description: "Lokaler Verbindungstest",
+        projectPath: path.dirname(root), discussion: [], projectMemory: " " };
+      try {
+        await askAdvisor(probe, "claude", "Antworte nur mit OK.");
+        return send(res, 200, { ok: true, model: settings.claudeModel });
+      } catch (error) {
+        const failure = pilotFailure(error.message);
+        return send(res, 502, { ok: false, model: settings.claudeModel, error: failure.message });
+      }
     }
     if (url.pathname === "/api/pilot/usage" && req.method === "GET") {
       return send(res, 200, await pilotUsage.read());
@@ -1842,7 +2011,7 @@ const server = http.createServer(async (req, res) => {
           carryForwardProjectMemory({ ...current, projectMemory: "" })
         ].filter(Boolean).join("\n\n---\n\n");
         const currentDecisions = discussionDecisionMemory(current);
-        const response = { ...current, projectMemory: [carried, currentDecisions ? `Aktuelle Entscheidungen aus der Beratung dieses Vorgangs:\n${currentDecisions}` : ""].filter(Boolean).join("\n\n").slice(-9000), implementationOffer: implementationOffer(current) };
+        const response = { ...current, projectMemory: [carried, currentDecisions ? `Aktuelle Entscheidungen aus der Beratung dieses Vorgangs:\n${currentDecisions}` : ""].filter(Boolean).join("\n\n").slice(-9000), implementationOffer: implementationOffer(current), consultationResult: consultationResult(current) };
         if (current.pilot) response.pilot = { ...current.pilot, roles: pilotRoles(current.pilot) };
         if (runner) response.runHealth = {
           role: runner.role,
@@ -1888,7 +2057,7 @@ const server = http.createServer(async (req, res) => {
       await rm(path.join(dataDir, "runs"), { recursive: true, force: true });
       return send(res, 200, { ok: true });
     }
-    const match = url.pathname.match(/^\/api\/tasks\/([^/]+)(?:\/(run|resume|stop|decision|plan-approval|plan-dismiss|reset|chat|consult|audit|audit-implement|implementation-start|plan-review|pilot|save))?$/);
+    const match = url.pathname.match(/^\/api\/tasks\/([^/]+)(?:\/(run|resume|stop|decision|plan-approval|plan-dismiss|reset|chat|consult|consultation-direction|audit|audit-implement|implementation-start|plan-review|pilot|save))?$/);
     if (match) {
       const [, id, action] = match;
       if (action === "stop" && req.method === "POST") {
@@ -1946,22 +2115,37 @@ const server = http.createServer(async (req, res) => {
           const messageId = input.messageId;
           const existing = messageId && task.discussion?.find(entry => entry.messageId === messageId);
           if (existing && existing.text !== message) return send(res, 409, { error: "Nachrichtenkennung ist bereits vergeben." });
+          if (existing?.queuedAdvisor) return send(res, 202, { ok: true, action: "queued-advice" });
           const key = id + "/" + messageId;
           if (messageId && pendingMessages.has(key)) return send(res, 409, { error: "Nachricht wird bereits verarbeitet." });
           if (existing && !existing.advice) return send(res, 200, { ok: true, action: "received", status: task.pilot.status });
-          const next = existing?.advice ? "advice" : chatAction(task.pilot, message);
+          const directRecipient = input.directRecipient === true && advisorRoles.has(input.model);
+          const next = existing?.advice ? "advice" : directRecipient
+            ? task.pilot.status === "running" ? "queue" : "advice"
+            : chatAction(task.pilot, message);
           if (next !== "queue" && projectBusy(task)) return send(res, 409, { error: "Das Projekt ist noch beschäftigt. Bitte gleich erneut senden." });
+          if (next === "queue" && advisorRoles.has(input.model) &&
+              (directRecipient || chatAction({ status: "paused" }, message) === "advice")) {
+            if (!messageId) return send(res, 400, { error: "Für eine vorgemerkte Frage fehlt die Nachrichtenkennung." });
+            (task.discussion ??= []).push({ at: new Date().toISOString(), role: "Du", text: message, messageId,
+              advice: true, directedAdvice: true, queuedAdvisor: true, recipient: input.model });
+            await persistTask(task);
+            return send(res, 202, { ok: true, action: "queued-advice" });
+          }
           if (next === "advice") {
-            if (task.pilot.failure?.kind === "limit" && Date.parse(task.pilot.failure.retryAt) > Date.now()) {
+            const recipient = input.model || "codex";
+            if (!advisorRoles.has(recipient)) return send(res, 400, { error: "Bitte wähle eine der vier Rollen." });
+            if (!directRecipient && task.pilot.failure?.kind === "limit" && Date.parse(task.pilot.failure.retryAt) > Date.now()) {
               return send(res, 409, { error: "Das Anbieterlimit ist noch aktiv. Die Nachricht bleibt im Eingabefeld." });
             }
-            return await answerChat(task, { message, messageId, model: "codex", advice: true }, res);
+            return await answerChat(task, { message, messageId, model: recipient, advice: true, directRecipient }, res);
           }
           if (messageId) pendingMessages.add(key);
           try {
             if (next === "resume" || next === "start") await readPause(task);
             if (next !== "revise") {
-              (task.discussion ??= []).push({ at: new Date().toISOString(), role: "Du", text: message, messageId });
+              (task.discussion ??= []).push({ at: new Date().toISOString(), role: "Du", text: message, messageId,
+                ...(advisorRoles.has(input.model) ? { recipient: input.model } : {}) });
             }
             if (next === "queue") {
               await persistTask(task);
@@ -2021,12 +2205,24 @@ const server = http.createServer(async (req, res) => {
         const result = await checkTaskStatus(task, tasks);
         return send(res, result.code, result.body);
       }
-      if (req.method === "POST" && (task.pilot || pilotActiveFor(task))) {
+      const consultationAction = ["consult", "consultation-direction", "implementation-start", "audit-implement"].includes(action);
+      if (req.method === "POST" && (pilotActiveFor(task) || task.pilot && !consultationAction)) {
         return send(res, 409, { error: task.pilot ? "Dieser Vorgang nutzt den Vierer-Pilot." : "Der Vierer-Pilot arbeitet gerade in diesem Projekt." });
       }
+      if (consultationAction && projectBusy(task)) return send(res, 409, { error: "Dieses Projekt ist noch beschäftigt." });
       if (action === "chat" && req.method === "POST") {
         const input = await body(req);
         return await answerChat(task, input, res);
+      }
+      if (action === "consultation-direction" && req.method === "POST") {
+        if (runners.has(id) || advisorRuns.has(id)) return send(res, 409, { error: "Für diesen Vorgang läuft bereits ein Modell." });
+        if (!consultationResult(task)) return send(res, 409, { error: "Es liegt keine offene Beratung vor." });
+        const input = await body(req);
+        const direction = typeof input.message === "string" && input.message.trim();
+        if (!direction || direction.length > maxAdvisorMessageChars) return send(res, 400, { error: "Bitte einen gültigen Text für die erneute Beratung eingeben." });
+        (task.discussion ??= []).push({ at: new Date().toISOString(), role: "Du", text: direction });
+        await persistTask(task);
+        return send(res, 200, { ok: true });
       }
       if (action === "consult" && req.method === "POST") {
         if (runners.has(id) || advisorRuns.has(id)) return send(res, 409, { error: "Für diesen Vorgang läuft bereits ein Modell." });
@@ -2095,25 +2291,34 @@ const server = http.createServer(async (req, res) => {
       }
       if (["audit-implement", "implementation-start"].includes(action) && req.method === "POST") {
         if (runners.has(id) || advisorRuns.has(id)) return send(res, 409, { error: "Für diesen Vorgang läuft bereits ein Modell." });
-        const offer = implementationOffer(task);
-        const plan = latestClaudePlan(task);
-        if (!offer || !plan) return send(res, 409, { error: "Es liegt noch kein fertiger Beratungsschritt mit einem Claude-Plan vor." });
         const input = await body(req);
+        const result = consultationResult(task);
+        const original = input.choice === "original";
+        const offer = implementationOffer(task) || (result && { consensus: result.consensus });
+        const latest = latestClaudePlan(task);
+        const proposal = result?.reports.findLast(report => /claude|sonnet|opus|haiku/i.test(report.model || "")) || result?.reports.at(-1);
+        const plan = original && result
+          ? { claude: { text: task.description || task.title }, text: task.description || task.title, clarifications: [] }
+          : result && proposal ? { claude: { text: proposal.text }, text: result.reports.map(report => report.text).join("\n\n"), clarifications: [] } : latest;
+        if (!offer || !plan || original && !result) return send(res, 409, { error: "Es liegt kein freizugebender Beratungsschritt vor." });
+        if (original) offer.consensus = true;
         if (!offer.consensus && input.acceptOpenPoints !== true) return send(res, 409, { error: "Codex hat noch offene Prüfhinweise. Bestätige erst im UI, dass du diese gelesen hast und den Plan trotzdem freigibst." });
         const step = plan.claude.text.match(/(?:Schritt|Phase)\s+(\d+)\s*(?:[(:–-]\s*([^\n).]+))?/i);
         const title = step ? `Umsetzung: Schritt ${step[1]}${step[2] ? ` – ${step[2].trim()}` : ""}` : `Umsetzung: ${task.title}`;
         const newTask = {
           id: crypto.randomUUID(), originTaskId: task.id, title,
-          description: `Setze ausschließlich den zuletzt von Claude formulierten Plan um. Berücksichtige die nachfolgenden Klarstellungen des Projektleiters. Codex' letzte Prüfhinweise stehen im übernommenen Beratungskontext; ungeklärte Punkte müssen vor der Umsetzung berücksichtigt oder als Hindernis benannt werden. Halte am im Plan genannten Haltepunkt an.\n\n${plan.claude.text}${plan.clarifications?.length ? `\n\nSpätere Klarstellungen des Projektleiters:\n${plan.clarifications.map(entry => `- ${entry.text}`).join("\n")}` : ""}`,
+          description: original ? `Setze den ursprünglichen Auftrag um:\n\n${task.description || task.title}` : `Setze den zuletzt besprochenen Plan um. Berücksichtige die nachfolgenden Klarstellungen des Projektleiters. Offene Prüfhinweise müssen vor der Umsetzung berücksichtigt oder als Hindernis benannt werden. Halte am im Plan genannten Haltepunkt an.\n\n${plan.claude.text}${plan.clarifications?.length ? `\n\nSpätere Klarstellungen des Projektleiters:\n${plan.clarifications.map(entry => `- ${entry.text}`).join("\n")}` : ""}`,
           projectPath: task.projectPath,
           previousTaskContext: `Vorheriger Vorgang: ${task.title} (${task.status}).\n${outcomeSummary(task)}\n\nLetzte Beratung und Freigabe:\n${plan.text}`.slice(-7000),
           projectMemory: projectHistoryMemory(tasks, task.projectPath, task.id),
           status: "neu", activeStage: null, createdAt: new Date().toISOString(), logs: [], discussion: [], reports: [],
           planReport: plan.claude.text, approvedPlan: plan.text, approvedPlanAt: new Date().toISOString(), planDebate: [], planDebateRounds: 0, pendingPlanApproval: false, planConsensus: offer.consensus
         };
-        pushLog(task, "Deine Entscheidung", `Du hast den Plan ${offer.consensus ? "nach übereinstimmender Prüfung" : "trotz der angezeigten Codex-Hinweise"} zur Umsetzung freigegeben.`);
+        pushLog(task, "Deine Entscheidung", original ? "Du hast die Ursprungsaufgabe zur Umsetzung freigegeben."
+          : `Du hast den Plan ${offer.consensus ? "nach übereinstimmender Prüfung" : "trotz der angezeigten Codex-Hinweise"} zur Umsetzung freigegeben.`);
         task.pendingImplementationApproval = false;
         task.implementationOfferConsumedAt = new Date().toISOString();
+        task.consultationResultHandledAt = task.implementationOfferConsumedAt;
         await startRun(newTask, "codex-implement");
         await saveTasks([task, newTask]);
         return send(res, 202, newTask);
@@ -2306,13 +2511,3 @@ const server = http.createServer(async (req, res) => {
   }
 });
 server.listen(port, "127.0.0.1", () => { console.log(`Agent service • http://127.0.0.1:${port}`); process.send?.("listening"); });
-
-// Stop detached agent groups when the supervised service shuts down.
-let shuttingDown=false;
-for(const signal of ["SIGTERM","SIGINT"]) process.on(signal,()=>{
-  if(shuttingDown)return; shuttingDown=true;
-  for(const advisor of advisorRuns.values()){advisor.controller?.abort();advisor.child?.kill("SIGTERM");}
-  for(const child of runners.values())signalRunGroup(child,"SIGTERM");
-  server.close();
-  setTimeout(()=>{for(const child of runners.values())signalRunGroup(child,"SIGKILL");process.exit(0);},3500).unref();
-});

@@ -1,10 +1,21 @@
 <!doctype html>
-<html lang="de">
+<html lang="de" class="ui-loading">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Agent Control Center</title>
-  <link rel="stylesheet" href="/style.css?v=overdrive-61">
+  <style>
+    html, body { background: #090d14; color-scheme: dark; }
+    html.ui-loading body { background: #090d14 !important; }
+    html.ui-loading main, html.ui-loading .stellar-sky { visibility: hidden; }
+  </style>
+  <script>
+    window.revealControlCenter = () => {
+      requestAnimationFrame(() => requestAnimationFrame(() => document.documentElement.classList.remove('ui-loading')));
+    };
+    setTimeout(window.revealControlCenter, 8000);
+  </script>
+  <link rel="stylesheet" href="/style.css?v=sonar-rhythm-2">
 </head>
 <body>
 <div class="stellar-sky" aria-hidden="true"></div>
@@ -40,6 +51,17 @@
         <input id="tempo-slider" type="range" min="0" max="100" step="5" value="5">
         <button id="tempo-plus" type="button" aria-label="Schneller">+</button></div>
       </section>
+      <details id="control-models">
+        <summary>Modelle &amp; API</summary>
+        <label for="control-model-role">Rolle</label>
+        <select id="control-model-role">
+          <option value="chatgpt">ChatGPT</option>
+          <option value="claude">Claude</option>
+          <option value="codex">Codex</option>
+          <option value="claude-code">Claude Code</option>
+        </select>
+        <div id="control-model-content"></div>
+      </details>
       <div id="controller-host"></div>
     </aside>
     <div class="mission-rail mission-rail-right">
@@ -57,6 +79,7 @@
   </section>
   <section class="task-shell"><div id="tasks"></div></section>
 </main>
+<dialog id="consultation-result" class="mission-dialog consultation-dialog" aria-labelledby="consultation-title"></dialog>
 <dialog id="new-task" class="mission-dialog" aria-labelledby="new-task-title">
   <div class="mission-dialog-head">
     <h2 id="new-task-title">Aufgabe vorbereiten</h2>
@@ -92,10 +115,10 @@
       </section>
     </div>
     <div class="buttons"><button data-stage="codex-plan">1 · Codex planen</button><button data-stage="claude-plan">2 · Claude prüft Plan</button><button data-stage="codex-implement">3 · Codex umsetzen & testen</button><button data-stage="claude-review">4 · Claude prüft Diff</button><button data-stage="codex-fix">5 · Codex behebt Befunde</button><button data-stage="claude-final">6 · Claude gibt frei</button></div>
-    <section class="advisor"><h3>Mit einem Modell besprechen</h3><p>Für Fragen, Konstruktionsvarianten oder Fehler. Das Modell kann lesen und antworten, ändert aber keine Projektdateien.</p><form class="advisor-form"><label>Modell<select name="model"><option value="claude">Claude</option><option value="codex">Codex</option></select></label><label class="advisor-question">Deine Nachricht<textarea name="message" rows="3" required placeholder="z. B. Warum ist die Anmeldung fehlgeschlagen? Welche Optionen haben wir?"></textarea></label><button>Nachricht senden</button><output></output></form></section>
+    <section class="advisor"><h3>Mit einer Rolle besprechen</h3><p>Wähle die Rolle für deine Nachricht. Fragen werden lesend beantwortet.</p><form class="advisor-form"><label>Empfänger<select name="model"><option value="chatgpt">ChatGPT</option><option value="claude">Claude</option><option value="codex">Codex</option><option value="claude-code">Claude Code</option></select></label><label class="advisor-question">Deine Nachricht<textarea name="message" rows="3" required placeholder="z. B. Was war der Fehler?"></textarea></label><button>Nachricht senden</button><output></output></form></section>
   </article>
 </template>
-<script src="/app.js?v=overdrive-64"></script>
-<script type="module" src="/interface-controls.js"></script>
+<script src="/app.js?v=sonar-rhythm-2"></script>
+<script type="module" src="/interface-controls.js?v=drawer-models-1"></script>
 </body>
 </html>

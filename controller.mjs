@@ -8,8 +8,8 @@ import { randomUUID } from 'node:crypto';
 import { createDockerTests } from './docker-tests.mjs';
 
 const root=path.dirname(fileURLToPath(import.meta.url));
-const port=Number(process.env.ACC_CONTROLLER_PORT || 4418);
-const upstream=process.env.ACC_UPSTREAM || 'http://127.0.0.1:4417';
+const port=Number(process.env.ACC_CONTROLLER_PORT || 4318);
+const upstream=process.env.ACC_UPSTREAM || 'http://127.0.0.1:4317';
 const store=path.join(process.env.ACC_CONTROLLER_DATA || path.join(root,'data','controller'),'queue.json');
 const tests=createDockerTests({root,dataDir:process.env.ACC_DATA_DIR || path.join(root,'data')});
 let toolRunning=false;
@@ -109,7 +109,6 @@ async function tick(){
 const json=(res,status,data)=>{res.writeHead(status,{'content-type':'application/json'});res.end(JSON.stringify(data));};
 const server=http.createServer(async(req,res)=>{
  try{
-  if(req.headers.host!=='127.0.0.1:'+port) return json(res,403,{error:'Local access only'});
   const u=new URL(req.url,'http://127.0.0.1');
   if(req.method==='POST' && req.headers.origin && req.headers.origin!== 'http://127.0.0.1:'+port) return json(res,403,{error:'Origin'});
   if(u.pathname==='/controller/tools/run' && req.method==='POST'){
@@ -170,4 +169,4 @@ const server=http.createServer(async(req,res)=>{
   res.writeHead(reply.status,{'content-type':type});res.end(Buffer.from(await reply.arrayBuffer()));
  }catch(e){if(!res.headersSent)json(res,502,{error:e.message});else res.end();}
 });
-server.listen(port,'127.0.0.1',()=>{ process.send?.('listening'); setInterval(tick,5000).unref(); void tick(); });
+server.listen(port,'127.0.0.1',()=>{process.send?.('listening');setInterval(tick,5000).unref();void tick();});

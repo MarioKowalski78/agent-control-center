@@ -1,6 +1,6 @@
 # Agent Control Center
 
-Zwei Anbieter übernehmen vier Rollen. Ein Paar plant und prüft den Plan. Das zweite Paar setzt ihn um und prüft den Code. Die Rollen können beim nächsten Schritt wechseln.
+ChatGPT, Codex, Claude, Claude Code und manuell konfigurierte API- oder lokale Modelle können die vier Rollen übernehmen. Ein Paar plant und prüft den Plan. Das zweite Paar setzt ihn um und prüft den Code. Die Rollen können beim nächsten Schritt wechseln.
 
 ## Video der Desktop-App
 

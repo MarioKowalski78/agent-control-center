@@ -37,6 +37,8 @@
       "controller-ui.js",
       "docker-tests.mjs",
       "model-catalog.mjs",
+      "manual-models.mjs",
+      "model-access.mjs",
       "pilot-usage.mjs",
       "pilot.mjs",
       "providers.mjs",
@@ -47,6 +49,9 @@
       "public/**/*",
       "node_modules/**/*",
       "tools/claude-usage.py",
+      "tools/api-schluessel-einrichten.command",
+      "tools/claude-abo-einrichten.command",
+      "tools/codex-abo-einrichten.command",
       "tools/source-checksum.mjs"
     ],
     "win": {

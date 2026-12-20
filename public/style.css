@@ -378,24 +378,19 @@ main { position: relative; z-index: 1; padding: 8px clamp(12px, 2vw, 36px) 12px;
 .solar-planet.is-active {
   z-index: 3;
 }
-.solar-planet > .planet-activity-ring {
-  display: none;
-  position: absolute;
-  inset: -1px;
-  z-index: 2;
-  border-radius: inherit;
-  padding: 4px;
-  pointer-events: none;
-  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  mask-composite: exclude;
-  --rim: color-mix(in srgb, var(--pilot-color) 28%, transparent);
-  --rim-highlight: color-mix(in srgb, var(--pilot-color) 60%, white);
-  background: conic-gradient(from var(--orbit-angle), var(--rim) 0deg 255deg, var(--pilot-color) 292deg,
-    var(--rim-highlight) 316deg, var(--pilot-color) 334deg, var(--rim) 360deg);
+.solar-planet > .planet-activity-echo {
+  display: none; position: absolute; inset: -1px; border-radius: inherit;
+  pointer-events: none; z-index: 1; --echo-color: #b892f4;
 }
-.solar-planet.is-active > .planet-activity-ring {
-  display: block;
-  animation: border-orbit 2.3s linear infinite;
+.solar-planet.is-active > .planet-activity-echo { display: block; }
+.planet-activity-echo[data-activity="coding"] { --echo-color: #35d6c5; }
+.planet-activity-echo[data-activity="both"] > [data-tone="coding"] { border-color: #35d6c5; box-shadow: 0 0 14px #35d6c5; }
+.planet-echo-wave {
+  position: absolute; inset: 0; border: 3px solid var(--echo-color); opacity: 0;
+  border-radius: 50%; box-shadow: 0 0 14px var(--echo-color);
+}
+@media (prefers-reduced-motion: reduce) {
+  .solar-planet > .planet-activity-echo { display: none; }
 }
 
 .solar-sun, .solar-sun-content {
@@ -507,6 +502,31 @@ main { position: relative; z-index: 1; padding: 8px clamp(12px, 2vw, 36px) 12px;
 .decision-window details > div { margin-top: .5rem; white-space: pre-wrap; }
 .decision-actions { display: flex; flex-wrap: wrap; gap: .55rem; }
 
+.consultation-dialog {
+  width: min(840px, calc(100vw - 32px));
+  max-width: none;
+  max-height: min(85dvh, 900px);
+  padding: clamp(18px, 2.5vw, 32px);
+  background: #141b29;
+  color: #eef2fa;
+  border: 1px solid #665381;
+  border-radius: 16px;
+  font-size: 15px;
+  box-shadow: 0 20px 70px #0008;
+}
+.consultation-dialog[open] { display: flex; flex-direction: column; }
+.consultation-dialog::backdrop { background: #050812b8; }
+.consultation-dialog .mission-dialog-head { flex: none; }
+.consultation-dialog .mission-dialog-head h2 { font-size: 1.4rem; }
+.consultation-body { overflow: auto; min-height: 0; padding: 0 6px 12px 0; line-height: 1.55; }
+.consultation-body h3 { margin: 14px 0 6px; color: #cbb0ff; font-size: 1rem; }
+.consultation-report { white-space: pre-wrap; overflow-wrap: anywhere; }
+.consultation-footer { flex: none; padding-top: 12px; border-top: 1px solid #394258; }
+.consultation-footer textarea { margin: 0 0 10px; }
+.consultation-footer button { background: #29213b; color: #eadbff; border: 1px solid #8064a4; }
+.consultation-footer .decision-actions button:first-child { background: #b994f3; color: #20132e; }
+.consultation-footer output:empty { display: none; }
+
 @media (min-width: 1020px) and (min-height: 680px) {
   main { height: 100dvh; display: flex; flex-direction: column; }
   .mission-deck { flex: 0 0 auto; }
@@ -545,7 +565,6 @@ main { position: relative; z-index: 1; padding: 8px clamp(12px, 2vw, 36px) 12px;
 }
 @media (prefers-reduced-motion: reduce) {
   .solar-planet { transition: none; }
-  .solar-planet.is-active > .planet-activity-ring { animation: none; }
 }
 
 .pilot-actions { display: grid; gap: .55rem; max-width: 34rem; margin: auto; }
@@ -570,6 +589,12 @@ main { position: relative; z-index: 1; padding: 8px clamp(12px, 2vw, 36px) 12px;
 .model-choices input[type=radio] { width: 1rem; height: 1rem; margin: 0; accent-color: #b991ff; }
 .mission-dialog .model-choices label:has(:checked) { color: white; background: #593981; border-color: #c49dff; }
 .mission-dialog .catalog-note { grid-column: 1/-1; white-space: pre-line; color: #b6c8e8; line-height: 1.45; }
+.manual-registry { margin-top: .8rem; }
+.manual-registry summary { cursor: pointer; margin-bottom: .5rem; }
+.manual-registry [hidden] { display: none !important; }
+.manual-registry form > * { grid-column: 1/-1; }
+.manual-registry label { display: flex !important; align-items: center; gap: .5rem; }
+.manual-registry > button { margin: .4rem .3rem 0 0; }
 
 /* WebGL is mounted only after successful renderer initialization. */
 .solar-system.webgl-orbits > .solar-tracks { visibility: hidden; }
@@ -586,7 +611,7 @@ main { position: relative; z-index: 1; padding: 8px clamp(12px, 2vw, 36px) 12px;
   #orbital-webgl-layer { inset-inline: 0; width: 100%; }
 }
 
-/* Shared desktop workspace and collapsible controls. */
+/* Originaler ausfahrbarer Leitstand */
 @media (min-width: 800px) {
   main { width: min(100%, 160dvh); height: 100dvh; display:flex; flex-direction:column; padding: 8px 12px 12px; }
   .mission-deck { display:block; position:relative; flex:none; }
@@ -642,4 +667,14 @@ main { position: relative; z-index: 1; padding: 8px clamp(12px, 2vw, 36px) 12px;
  .control-moon { position:absolute; left:94.25%; top:74%; translate:-50% -50%; width:9.1%; height:auto; aspect-ratio:1; pointer-events:auto; }
  .mission-rail-right #storage-status,.mission-rail-right #pilot-actions-slot { display:none; }
 }
-.orbit-fallback {position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:5}
+#control-models { margin: 10px 0; padding-top: 10px; }
+#control-models > select { width: 100%; margin: 6px 0; padding: 8px; }
+#control-model-content form { display: grid; grid-template-columns: minmax(0, 1fr); gap: .45rem; }
+#control-model-content form label { display: grid; gap: .25rem; }
+#control-model-content form select { min-width: 0; width: 100%; }
+#control-model-content .model-choices { display: grid; gap: .3rem; padding: 0; border: 0; min-width: 0; }
+#control-model-content .model-choices label { display: flex; align-items: center; gap: .4rem; }
+#control-model-content input[type="radio"], #control-model-content input[type="checkbox"] { width: auto; margin: 0; }
+#control-model-content .catalog-note { display: block; white-space: pre-line; color: #b6c8e8; }
+#control-model-content .manual-registry label { display: flex; align-items: center; gap: .4rem; }
+#control-model-content [hidden] { display: none !important; }

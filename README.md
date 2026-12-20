@@ -1,6 +1,6 @@
 # Agent Control Center
 
-**Two providers, four roles, independent review.** A local desktop workbench for Windows, Linux and macOS for coding with Codex CLI and Claude Code. The interface shows who is working, what is waiting and which review is still open.
+**Multiple providers, four roles, independent review.** A local desktop workbench for Windows, Linux and macOS for coding with ChatGPT, Codex, Claude, Claude Code, and manually configured API or local models. The interface shows who is working, what is waiting and which review is still open.
 
 ## Watch the desktop app
 

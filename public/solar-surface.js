@@ -10,8 +10,7 @@ const worlds = {
 
 const size = 160;
 const tau = 2 * Math.PI;
-
-
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const sources = new Map();
 let displayed = [];
 let animationFrame;
@@ -67,7 +66,9 @@ function drawWorld(scene, seconds) {
   const { world, layers, projection } = scene;
   const { globe, ctx, output, points, map } = projection;
   const duration = Math.abs(world.seconds);
-  const rotation = world.initial + (seconds % duration) / world.seconds;
+  // Keep surface rotation slower than the orbital clock, including the moon.
+  const spinTime = world.solar ? seconds : world.singleLayer ? seconds / 3 : seconds / 9;
+  const rotation = world.initial + (spinTime % duration) / world.seconds;
   const shift = (rotation - Math.floor(rotation)) * map.width;
   const image = map.data;
   const data = output.data;
@@ -92,7 +93,7 @@ function tick(timestamp) {
   animationFrame = undefined;
   if (!displayed.length) return;
   if (timestamp - lastFrame >= 1000 / 24) {
-    const seconds = clock.time(timestamp)/5;
+    const seconds = reducedMotion.matches ? 0 : clock.time(timestamp);
     for (const scene of displayed) if (scene.projection) drawWorld(scene, seconds);
     lastFrame = timestamp;
   }
@@ -126,7 +127,7 @@ export function mountRotatingSurfaces(panel, moon) {
       if (!body.isConnected) return;
       world.projection ??= createProjection(world, map);
       scene.projection = world.projection;
-      drawWorld(scene, clock.time()/5);
+      drawWorld(scene, reducedMotion.matches ? 0 : clock.time());
       body.classList.add('is-rotating');
       requestTick();
     }).catch(() => { /* The original planet image remains visible. */ });

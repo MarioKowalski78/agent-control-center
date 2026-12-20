@@ -29,7 +29,7 @@ const { chromium } = require("playwright");
   const list = async () => (await fetch(url + "/api/tasks")).json();
   const task = kind => ({
     id: kind, title: kind, status: "neu", description: "Test", projectPath: dir,
-    createdAt: new Date().toISOString(), logs: [], discussion: [{ at: new Date().toISOString(), role: "Du", text: "Testmessung" }],
+    createdAt: new Date().toISOString(), logs: [], discussion: [{ at: new Date().toISOString(), role: "Du", text: "M4-Messung" }],
     pilot: { status: "paused", failure: { kind, message: "Unterbrochen" }, step: 1, revision: 21,
       models: { chatgpt: "gpt-6-luna", codex: "gpt-6-luna" }, phase: "codeReview", topic: "Prüfen", plan: "Plan", result: "Umsetzung", evidence: [],
       planRounds: 1, codeRounds: 1, metrics: { modelCalls: 12, dockerRuns: 0, modelMs: 42 },
@@ -125,7 +125,7 @@ else if (prompt.includes("Du arbeitest als")) {
     await page.locator(".pilot-progress").filter({ hasText: "Abgeschlossen" }).waitFor();
     const calls = (await readFile(path.join(dir, "calls"), "utf8")).trim().split("\n").map(line => JSON.parse(line));
     assert.equal(calls.length, 2);
-    assert.ok(calls[0].includes("Testmessung") && calls[0].includes(text));
+    assert.ok(calls[0].includes("M4-Messung") && calls[0].includes(text));
     assert.ok(calls[1].includes("Während der Prüfung"));
     assert.equal((await list())[0].pilot.metrics.modelCalls, 14);
     await field.fill("Korrekturfall, bitte ändere nichts");

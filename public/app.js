@@ -1,6 +1,9 @@
 const solarMotion=import('/solar-motion.js');
 const tasks = document.querySelector('#tasks'); const template = document.querySelector('#card');
 const pilotChatDrafts = new Map();
+const advisorSelections = new Map();
+const advisorNames = { chatgpt:'ChatGPT', claude:'Claude', codex:'Codex', 'claude-code':'Claude Code' };
+const claudeRecipient = role => role === 'claude' || role === 'claude-code';
 const sending = new Set();
 const retries = new Map();
 const feedback = new Map();
@@ -31,7 +34,7 @@ function pauseText(state) {
 }
 
 function pilotProgress(task) {
-  if (task.discussionPending) return 'Codex berät dich · Entwicklungsstand bleibt erhalten';
+  if (task.discussionPending) return (advisorNames[task.discussionPending.advisorRole] || task.discussionPending.model || 'Modell') + ' antwortet · Entwicklungsstand bleibt erhalten';
   const state = task.pilot;
   const messages = (task.discussion || []).filter(entry => entry.role === 'Du' && !entry.pilotApproval && !entry.storageAction);
   const delivery = !messages.length ? '' : state.receivedClarifications >= messages.length
@@ -49,23 +52,23 @@ const resetDialog = document.createElement('dialog');
 resetDialog.innerHTML = `<form method="dialog" class="reset-dialog"><button class="close" value="cancel" aria-label="Schließen">×</button><h3>Neue Aufgabe</h3><p>Der Projektordner bleibt unverändert.</p><label class="option"><input type="radio" name="resetMode" value="continue" checked><strong>Aktuelles Thema fortsetzen</strong><small>Ergebnis, offener Plan und deine Entscheidungen werden übernommen.</small></label><label class="option"><input type="radio" name="resetMode" value="fresh"><strong>Neue Aufgabe im Projekt beginnen</strong><small>Der Chat ist eigenständig. Frühere Pläne und Entscheidungen bleiben im Projektgedächtnis.</small></label><label>Titel der neuen Aufgabe<input name="title" required></label><label>Details für eine neue Aufgabe<textarea name="description" placeholder="Nur bei „Neue Aufgabe“ nötig"></textarea></label><button value="submit">Aufgabe anlegen</button></form>`;
 document.body.append(resetDialog);
 const missionScene = document.querySelector('#mission-scene');
-const solarSurfaces = import('/solar-surface.js?v=3').catch(() => null);
-const orbitalModule = import('/orbital-engine.js?v=overdrive-4').catch(() => null);
+const solarSurfaces = import('/solar-surface.js?v=surface-spin-4').catch(() => null);
+const solarMotion = import('/solar-motion.js');
+const orbitalModule = import('/orbital-engine.js?v=follow-planets-2').catch(() => null);
 const pilotActionsSlot = document.querySelector('#pilot-actions-slot');
 const controlMoon = document.querySelector('.control-moon');
 const moonStop = document.querySelector('#mission-stop');
 const stellarSky = document.querySelector('.stellar-sky');
-const planetDialog = document.createElement('dialog');
-planetDialog.className = 'mission-dialog';
 const missionDetails = document.createElement('dialog');
 missionDetails.className = 'mission-dialog mission-details';
-document.body.append(planetDialog, missionDetails);
+document.body.append(missionDetails);
 const modelFields = {
   chatgpt: ['chatgptModel', 'chatgptEffort'],
   claude: ['claudePlanModel', 'claudePlanEffort'],
   codex: ['codexModel', 'codexEffort', 'deepseekEffort'],
   'claude-code': ['claudeModel', 'claudeEffort']
 };
+let manualModelLabels = new Map();
 function dialogHeading(dialog, title) {
   const head = document.createElement('div');
   head.className = 'mission-dialog-head';
@@ -80,6 +83,7 @@ function dialogHeading(dialog, title) {
   dialog.replaceChildren(head);
 }
 function modelTitle(id) {
+  if (manualModelLabels.has(id)) return manualModelLabels.get(id);
   const claude = /^claude-([a-z]+)-(\d+)(?:-(\d+))?$/.exec(id);
   if (claude) return claude[1][0].toUpperCase() + claude[1].slice(1) + ' ' + claude.slice(2).filter(Boolean).join('.');
   return String(id || '').replace(/^gpt-([\d.]+)-(.*)$/i, (_, version, name) =>
@@ -87,16 +91,17 @@ function modelTitle(id) {
 }
 
 async function showPlanetSettings(actor) {
-  dialogHeading(planetDialog, pilotLabels[actor]);
-  planetDialog.dataset.actor = actor;
+  const host = document.querySelector('#control-model-content');
+  host.replaceChildren();
+  host.dataset.actor = actor;
   const status = document.createElement('output');
   status.setAttribute('role', 'status');
   status.textContent = 'Einstellungen werden geladen …';
-  planetDialog.append(status);
-  planetDialog.showModal();
+  host.append(status);
   try {
-    const { settings, options, releases, paid, catalogAt } = await request('/api/models');
+    const { settings, options, releases, paid, catalogAt, manualModels = [] } = await request('/api/models');
     if (!status.isConnected) return;
+    manualModelLabels = new Map(manualModels.map(m => [m.key, m.model + ' · ' + m.provider + (m.baseUrl ? ' · ' + new URL(m.baseUrl).host : '')]));
     const form = document.createElement('form');
     const modelKey = modelFields[actor][0];
     const current = draw.selectedTask?.pilot;
@@ -155,11 +160,119 @@ async function showPlanetSettings(actor) {
       label.append(select);
       form.append(label);
     }
+    const provider = actor.startsWith('claude') ? 'claude' : 'codex';
+    const accessNote = document.createElement('small');
+    accessNote.className = 'catalog-note';
+    accessNote.textContent = provider === 'claude'
+      ? 'Claude und Claude Code teilen den Claude-Abo-Zugang. Der Katalog allein bestätigt den Modellzugriff nicht.'
+      : 'ChatGPT und Codex nutzen hier die Codex-CLI mit deinem ChatGPT-Abo. Der Katalog allein bestätigt den Modellzugriff nicht.';
+    form.append(accessNote);
+    const check = document.createElement('button');
+    check.type = 'button';
+    check.textContent = 'Zugang für gewähltes Modell prüfen';
+    check.onclick = async () => {
+      const model = new FormData(form).get(modelKey);
+      check.disabled = true;
+      status.textContent = 'Kurzer Modellaufruf ohne Projektkontext läuft …';
+      try {
+        const result = await request('/api/models/check', {
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ actor, model })
+        });
+        status.textContent = result.ok
+          ? modelTitle(model) + ' · Modellaufruf erfolgreich.'
+          : modelTitle(model) + ' · ' + result.error + (result.kind === 'auth' ? ' Bitte unten anmelden und erneut prüfen.' : '');
+      } catch (error) { status.textContent = error.message; }
+      finally { check.disabled = false; }
+    };
+    const login = document.createElement('button');
+    login.type = 'button';
+    login.textContent = provider === 'claude' ? 'Claude-Abo anmelden' : 'ChatGPT-Abo für Codex anmelden';
+    login.onclick = async () => {
+      login.disabled = true;
+      try {
+        await request('/api/models/login', {
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ provider })
+        });
+        status.textContent = 'Anmeldung im Terminal geöffnet. Schließe sie dort ab und prüfe anschließend den Modellzugang.';
+      } catch (error) { status.textContent = error.message; }
+      finally { login.disabled = false; }
+    };
+    form.append(check, login);
     const save = document.createElement('button');
     save.type = 'submit';
     save.textContent = 'Speichern';
     form.append(save);
     status.before(form);
+    const registry = document.createElement('details');
+    registry.className = 'manual-registry';
+    const summary = document.createElement('summary');
+    summary.textContent = 'Modell manuell hinzufügen';
+    const addForm = document.createElement('form');
+    const providerField = document.createElement('select');
+    providerField.name = 'provider';
+    for (const [value, label] of [['local-openai', 'Lokal · OpenAI-kompatibel'], ['local-anthropic', 'Lokal · Anthropic-kompatibel'],
+      ['openai', 'OpenAI API'], ['anthropic', 'Anthropic API']]) providerField.add(new Option(label, value));
+    const idField = document.createElement('input');
+    idField.name = 'model'; idField.required = true; idField.placeholder = 'Exakte Modell-ID';
+    const urlField = document.createElement('input');
+    urlField.name = 'baseUrl'; urlField.required = true;
+    const httpLabel = document.createElement('label');
+    const httpCheck = document.createElement('input');
+    httpCheck.type = 'checkbox';
+    httpLabel.append(httpCheck, 'Entferntes HTTP ausdrücklich erlauben (Schlüssel und Daten unverschlüsselt)');
+    const authLabel = document.createElement('label');
+    const authCheck = document.createElement('input');
+    authCheck.type = 'checkbox';
+    authLabel.append(authCheck, 'Server verlangt einen Schlüssel, auch bei localhost oder SSH-Tunnel');
+    function updateUrl() {
+      const local = providerField.value.startsWith('local-');
+      urlField.hidden = !local; urlField.required = local;
+      httpLabel.hidden = authLabel.hidden = !local;
+      urlField.value = providerField.value === 'local-anthropic'
+        ? 'http://127.0.0.1:10100/inference/anthropic' : 'http://127.0.0.1:10100/inference/v1';
+    }
+    providerField.onchange = updateUrl;
+    updateUrl();
+    const add = document.createElement('button');
+    add.type = 'submit'; add.textContent = 'Modell eintragen';
+    const keyButton = document.createElement('button');
+    keyButton.type = 'button'; keyButton.textContent = 'Cloud-API-Schlüssel einrichten';
+    keyButton.onclick = async () => {
+      try {
+        await request('/api/model-registry/key', { method: 'POST' });
+        status.textContent = 'Schlüsselbund-Einrichtung im Terminal geöffnet.';
+      } catch (error) { status.textContent = error.message; }
+    };
+    addForm.append(providerField, idField, urlField, httpLabel, authLabel, add, keyButton);
+    registry.append(summary, addForm);
+    const servers = new Map(manualModels.filter(m => m.serverKey).map(m => [m.serverKey, new URL(m.baseUrl).origin]));
+    for (const [serverKey, origin] of servers) {
+      const entry = manualModels.find(m => m.serverKey === serverKey);
+      const button = document.createElement('button');
+      button.type = 'button'; button.textContent = 'Server-Schlüssel einrichten · ' + origin;
+      button.onclick = async () => {
+        try {
+          await request('/api/model-registry/key', { method: 'POST', headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ key: entry.key }) });
+          status.textContent = 'Schlüsselbund-Einrichtung im Terminal geöffnet.';
+        } catch (error) { status.textContent = error.message; }
+      };
+      registry.append(button);
+    }
+    status.before(registry);
+    addForm.onsubmit = async event => {
+      event.preventDefault();
+      add.disabled = true;
+      try {
+        await request('/api/model-registry', { method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ ...Object.fromEntries(new FormData(addForm)),
+            allowHttp: httpCheck.checked, requiresKey: authCheck.checked }) });
+        await showPlanetSettings(actor);
+      } catch (error) { status.textContent = error.message; }
+      finally { add.disabled = false; }
+    };
     status.textContent = '';
     form.onsubmit = async event => {
       event.preventDefault();
@@ -173,7 +286,11 @@ async function showPlanetSettings(actor) {
           });
           Object.assign(settings, result.settings);
           showAssignment();
-          if (availablePilot?.[actor]) availablePilot[actor].model = result.settings[modelFields[actor][0]];
+          if (availablePilot?.[actor]) {
+            availablePilot[actor].selection = result.settings[modelFields[actor][0]];
+            availablePilot[actor].model = manualModels.find(m => m.key === availablePilot[actor].selection)?.model || availablePilot[actor].selection;
+            availablePilot[actor].access = String(availablePilot[actor].selection).startsWith('manual:');
+          }
           const task = draw.selectedTask;
           renderPilot(task);
         }
@@ -183,6 +300,12 @@ async function showPlanetSettings(actor) {
     };
   } catch (error) { status.textContent = error.message; }
 }
+const modelRole = document.querySelector('#control-model-role');
+const modelSection = document.querySelector('#control-models');
+modelSection.addEventListener('toggle', () => {
+  if (modelSection.open && !document.querySelector('#control-model-content').hasChildNodes()) void showPlanetSettings(modelRole.value);
+});
+modelRole.addEventListener('change', () => void showPlanetSettings(modelRole.value));
 function showMissionDetails(title, sections) {
   dialogHeading(missionDetails, title);
   for (const [label, text] of sections) {
@@ -408,9 +531,106 @@ function renderImplementationApproval(section, task) {
     }
   };
 }
+const consultationDialog = document.querySelector('#consultation-result');
+const seenConsultations = new Set();
+let consultationKey = '';
+function showConsultation(task) {
+  const result = task.consultationResult;
+  if (!result) return;
+  const key = task.id + ':' + result.at;
+  consultationKey = key;
+  const head = document.createElement('div'); head.className = 'mission-dialog-head';
+  const title = document.createElement('h2'); title.id = 'consultation-title'; title.textContent = 'Ergebnis der Beratung';
+  const close = document.createElement('button'); close.type = 'button'; close.textContent = '×'; close.setAttribute('aria-label', 'Schließen');
+  close.onclick = () => consultationDialog.close();
+  head.append(title, close);
+  const body = document.createElement('div'); body.className = 'consultation-body';
+  const intro = document.createElement('p');
+  intro.textContent = result.consensus ? 'Die Modelle haben sich auf einen Plan geeinigt. Wie möchtest du weitergehen?' : 'Die Beratung ist beendet. Prüfe den Vorschlag und entscheide, wie es weitergeht.';
+  body.append(intro);
+  for (const [index, report] of result.reports.entries()) {
+    const section = document.createElement('section');
+    const label = document.createElement('h3'); label.textContent = report.model || 'Beratung';
+    const content = document.createElement('div'); content.className = 'consultation-report';
+    const text = report.text.replace(/^KURZ FÜR DICH:[^\n]*\n?/im, '').trim();
+    for (const line of text.split('\n')) {
+      const row = document.createElement('div');
+      row.textContent = line.replace(/^#{1,6}\s+/, '').replace(/\*\*(.+?)\*\*/g, '$1') || '\u00a0';
+      content.append(row);
+    }
+    if (index > 0 && result.reports.length > 1) {
+      const details = document.createElement('details');
+      const summary = document.createElement('summary'); summary.textContent = 'Vorheriger Beitrag · ' + (report.model || 'Beratung');
+      details.append(summary, content); section.append(details);
+    } else section.append(label, content);
+    body.append(section);
+  }
+  const footer = document.createElement('div'); footer.className = 'consultation-footer';
+  const input = document.createElement('textarea'); input.rows = 4; input.hidden = true;
+  input.placeholder = 'Schreibe deine Vorgabe für die erneute Beratung …';
+  input.setAttribute('aria-label', 'Eigener Text');
+  const actions = document.createElement('div'); actions.className = 'decision-actions';
+  const status = document.createElement('output'); status.setAttribute('aria-live', 'polite');
+  const button = (label, action) => {
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = label;
+    b.onclick = async () => {
+      const buttons = [...actions.querySelectorAll('button')]; buttons.forEach(x => x.disabled = true);
+      status.textContent = 'Wird übergeben …';
+      try { await action(); consultationDialog.close(); await draw(); }
+      catch (error) { status.textContent = error.message; }
+      finally { buttons.forEach(x => x.disabled = false); }
+    };
+    return b;
+  };
+  const start = async choice => {
+    const created = await request('/api/tasks/' + task.id + '/implementation-start', {
+      method:'POST', headers:{'content-type':'application/json'},
+      body:JSON.stringify({choice, acceptOpenPoints:true})
+    });
+    localStorage.setItem('selectedChat', created.id);
+  };
+  const consultAgain = async message => {
+    await request('/api/tasks/' + task.id + '/consultation-direction', {
+      method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({message})
+    });
+    // The consultation continues on the server while the dashboard polls.
+    const pending = request('/api/tasks/' + task.id + '/consult', {method:'POST'});
+    pending.catch(error => { const notice = document.querySelector('.notice'); if (notice) notice.textContent = error.message; });
+  };
+  const own = document.createElement('button'); own.type = 'button'; own.textContent = 'Eigenen Text eingeben';
+  own.onclick = () => {
+    input.hidden = !input.hidden;
+    send.hidden = input.hidden;
+    if (!input.hidden) input.focus();
+  };
+  const send = button('Text senden und erneut beraten', async () => {
+    if (!input.value.trim()) throw new Error('Bitte gib zuerst deinen Text ein.');
+    await consultAgain(input.value.trim());
+  });
+  send.hidden = true;
+  actions.append(button('So machen', () => start('proposal')),
+    button('Ursprungsaufgabe machen', () => start('original')),
+    button('Erneut beraten', () => consultAgain('Berate erneut anhand des ursprünglichen Auftrags und der bisherigen Hinweise.')),
+    own, send);
+  footer.append(input, actions, status);
+  consultationDialog.replaceChildren(head, body, footer);
+  if (!consultationDialog.open) consultationDialog.showModal();
+  seenConsultations.add(key);
+}
+function renderConsultationResult(card, task) {
+  if (!task.consultationResult || task.discussionPending || task.status === 'läuft') return false;
+  const key = task.id + ':' + task.consultationResult.at;
+  const panel = card.querySelector('.decision-window');
+  const open = document.createElement('button'); open.type = 'button'; open.textContent = 'Beratungsergebnis öffnen';
+  open.onclick = () => showConsultation(task);
+  panel.append(open); panel.hidden = false;
+  if (!seenConsultations.has(key) && !consultationDialog.open) showConsultation(task);
+  return true;
+}
 function renderDecisionWindow(card, task) {
   const panel = card.querySelector('.decision-window');
   const state = task.pilot;
+  if (renderConsultationResult(card, task)) return;
   if (state) {
     if (state.status === 'decision') {
       const heading = document.createElement('h4');
@@ -647,7 +867,7 @@ function applyPetalUsage(circle) {
   const isCodex = ['chatgpt', 'codex'].includes(circle.dataset.actor);
   const model = circle.dataset.model;
   const windows = isCodex ? pilotUsageStatus?.codex : pilotUsageStatus?.claude;
-  let applicable = windows || [];
+  let applicable = circle.dataset.api === 'true' ? [] : windows || [];
   if (isCodex) {
     const normalize = value => String(value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
     const specific = applicable.filter(window => !window.general && model &&
@@ -905,6 +1125,7 @@ function scheduleSkyMask() {
   });
 }
 window.addEventListener('resize', scheduleSkyMask);
+window.addEventListener('solar-frame', scheduleSkyMask);
 window.addEventListener('scroll', scheduleSkyMask, { passive: true });
 // Planets travel on their Kepler orbits; the star mask has to follow every painted position.
 window.addEventListener('solar-frame', scheduleSkyMask);
@@ -959,6 +1180,36 @@ function pilotActionButton(task, label, action, notice, { topic, autoRetry, disa
 let orbitalView;
 let orbitalTasks = [];
 const orbitalTools = new Map();
+const sonarMotion = matchMedia('(prefers-reduced-motion: reduce)');
+function triggerSonar(echo) {
+  if (!echo.isConnected || !echo.parentElement?.classList.contains('is-active')) return;
+  if (!document.hidden && !sonarMotion.matches) {
+      const delays = [0, 220 + Math.random() * 110, 820 + Math.random() * 230];
+      for (const [index, delay] of delays.entries()) {
+        const wave = document.createElement('span');
+        wave.className = 'planet-echo-wave';
+        wave.dataset.tone = index === 1 ? 'coding' : 'planning';
+        echo.append(wave);
+        const animation = wave.animate([{transform:'scale(1)',opacity:1},{transform:'scale(1.7)',opacity:0}], {
+          duration: 2600, delay, easing:'ease-out'
+        });
+        animation.onfinish = () => wave.remove();
+      }
+  }
+  setTimeout(() => triggerSonar(echo), 1500 + Math.random() * 100);
+}
+function ringActivity(phases = []) {
+  const planning = phases.some(phase => ['PLAN', 'PLANREVIEW', 'REVIEW'].includes(phase));
+  const coding = phases.some(phase => ['IMPLEMENTATION', 'CODEREVIEW', 'CODE'].includes(phase));
+  return planning && coding ? 'both' : planning ? 'planning' : coding ? 'coding' : 'other';
+}
+function updateActivityRings(streams) {
+  for (const planet of document.querySelectorAll('.solar-planet')) {
+    for (const ring of planet.querySelectorAll('.planet-activity-echo')) {
+      ring.dataset.activity = ringActivity(streams.get(planet.dataset.actor));
+    }
+  }
+}
 function activeStreams() {
   const streams = new Map();
   function register(id, task, phase) {
@@ -987,7 +1238,9 @@ window.addEventListener('orbital-activity', ({detail}) => {
   const at = Date.parse(detail.at);
   if (!Number.isFinite(at) || at <= (orbitalTools.get(detail.taskId)?.at || 0)) return;
   orbitalTools.set(detail.taskId, {actor: detail.actor, phase: detail.phase, at, name: detail.tool.toUpperCase()});
-  orbitalView?.setAgents(activeStreams());
+  const streams = activeStreams();
+  updateActivityRings(streams);
+  orbitalView?.setAgents(streams);
 });
 
 function renderPilot(selectedTask, list = orbitalTasks) {
@@ -1011,6 +1264,7 @@ function renderPilot(selectedTask, list = orbitalTasks) {
   const signature = JSON.stringify([task.id, task.title, task.projectPath, task.status, briefing, memory, state, active, [...streams.keys()], availablePilot, task.statusReport?.at, retryBlocked]);
   const streamSignature = JSON.stringify([...streams]);
   if (renderPilot.signature === signature) {
+    updateActivityRings(streams);
     if (renderPilot.streamSignature !== streamSignature) orbitalView?.setAgents(streams);
     renderPilot.streamSignature = streamSignature;
     return;
@@ -1061,20 +1315,29 @@ function renderPilot(selectedTask, list = orbitalTasks) {
     resetDate.className = 'planet-quota-reset';
     resetDate.hidden = true;
     legend.append(resetDate);
-    const activityRing = document.createElement('span');
-    activityRing.className = 'planet-activity-ring';
-    activityRing.setAttribute('aria-hidden', 'true');
-    planet.append(dial, planetName, legend, activityRing);
+    const echo = document.createElement('span');
+    echo.className = 'planet-activity-echo';
+    echo.dataset.activity = ringActivity(streams.get(id));
+    echo.setAttribute('aria-hidden', 'true');
+    planet.append(dial, planetName, legend, echo);
     planet.dataset.actor = id;
     planet.classList.toggle('is-active', streams.has(id));
+    if (streams.has(id)) queueMicrotask(() => triggerSonar(echo));
     const connection = availablePilot?.[id];
     const connectionStatus = connection?.status || (connection?.configured ? 'konfiguriert' : 'Status der Anbindung unbekannt');
     const pinned = state?.status !== 'done' && state?.models?.[id];
-    planet.dataset.model = pinned || connection?.model || '';
+    planet.dataset.model = pinned || connection?.selection || connection?.model || '';
+    planet.dataset.api = String(pinned ? String(pinned).startsWith('manual:') : Boolean(connection?.access));
     planet.dataset.label = [label, connection?.transport, modelTitle(planet.dataset.model),
       pinned && connection?.model && pinned !== connection.model && 'Nächster Schritt · ' + modelTitle(connection.model), connectionStatus].filter(Boolean).join(' · ');
     planet.setAttribute('aria-haspopup', 'dialog');
-    planet.onclick = () => showPlanetSettings(id);
+    planet.onclick = () => {
+      const drawer = document.querySelector('#control-drawer');
+      if (drawer.hidden) document.querySelector('#open-control').click();
+      modelSection.open = true;
+      modelRole.value = id;
+      void showPlanetSettings(id);
+    };
     applyPetalUsage(planet);
     tracks.append(orbit);
     panel.append(planet);
@@ -1132,7 +1395,7 @@ function renderPilot(selectedTask, list = orbitalTasks) {
   panel.append(center, contents);
   solarTrackObserver.disconnect();
   missionScene.replaceChildren(panel);
-  solarMotion.then(module=>module.attach(panel));
+  solarMotion.then(module => { if (panel.isConnected) module.attach(panel); });
   solarSurfaces.then(surface => {
     if (surface && panel.isConnected) surface.mountRotatingSurfaces(panel, controlMoon);
   });
@@ -1333,7 +1596,8 @@ async function draw() {
       if (entry.role === 'System') message.classList.add('system');
       if (entry.pilotActor) message.dataset.pilotActor = entry.pilotActor;
     const label = document.createElement('strong');
-      label.textContent = [entry.role,titles[entry.stage],entry.model,entry.effort,new Date(entry.at).toLocaleTimeString('de-DE')].filter(Boolean).join(' · ');
+      label.textContent = [advisorNames[entry.advisorRole] || entry.role, entry.recipient && 'An ' + advisorNames[entry.recipient],
+        entry.queuedAdvisor && 'Antwort vorgemerkt', titles[entry.stage],entry.model,entry.effort,new Date(entry.at).toLocaleTimeString('de-DE')].filter(Boolean).join(' · ');
       const content = document.createElement('div');
       const isReport = entry.pilotActor || entry.stage || ['Prüfung', 'Beratung'].includes(entry.role) ||
         (entry.role === 'System' && entry.text.startsWith('Docker-Test '));
@@ -1409,7 +1673,7 @@ async function draw() {
       start.disabled = true;
       try {
         if (['Gestoppt','Fehler'].includes(task.status)) {
-          await request('/api/tasks/'+task.id+'/resume',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({message:'Setze beim unterbrochenen Arbeitsschritt fort und prüfe die offenen Punkte.'})});
+          await request('/api/tasks/'+task.id+'/resume',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({message:'Setze genau beim unterbrochenen Arbeitsschritt fort.'})});
         } else await request('/api/tasks/'+task.id+'/run',{method:'POST'});
         await draw();
       }
@@ -1432,11 +1696,13 @@ async function draw() {
     const advisor = card.querySelector('.advisor-form');
     const advisorPanel = card.querySelector('.advisor');
     const modelSelect = advisor.elements.model;
+    if (task.pilot) modelSelect.add(new Option('Vierer-Ablauf', 'workflow'), 0);
+    modelSelect.value = advisorSelections.get(task.id) || (task.pilot ? 'workflow' : 'claude');
     const colorAdvisor = () => {
-      advisorPanel.classList.toggle('model-claude', modelSelect.value === 'claude');
-      advisorPanel.classList.toggle('model-codex', modelSelect.value === 'codex');
+      advisorPanel.classList.toggle('model-claude', claudeRecipient(modelSelect.value));
+      advisorPanel.classList.toggle('model-codex', !claudeRecipient(modelSelect.value));
     };
-    modelSelect.onchange = colorAdvisor;
+    modelSelect.onchange = () => { advisorSelections.set(task.id, modelSelect.value); colorAdvisor(); };
     const composer = advisor.elements.message;
     const output = advisor.querySelector('output');
     output.setAttribute('role', 'status');
@@ -1449,15 +1715,15 @@ async function draw() {
     composer.oninput = () => pilotChatDrafts.set(task.id, composer.value);
     if (task.pilot) {
       advisorPanel.classList.add('pilot-composer');
-      advisorPanel.querySelector('p').textContent = 'Klarstellungen für den laufenden Vorgang.';
-      modelSelect.closest('label').hidden = modelSelect.disabled = true;
+      advisorPanel.querySelector('p').textContent = 'Wähle eine Rolle für eine direkte Nachricht oder den Vierer-Ablauf für Arbeitsaufträge und Klarstellungen.';
       composer.placeholder = task.pilot.failure?.kind === 'context'
         ? 'Kleineren Teilschritt hier eingeben, dann oben neu planen' : task.pilot.status === 'running' ? 'Klarstellung für den laufenden Auftrag' : 'Frage stellen oder Auftrag senden · „weiter“ setzt die Arbeit fort';
       const progress = document.createElement('div');
       progress.className = 'pilot-progress';
       progress.textContent = pilotProgress(task);
       advisorPanel.prepend(progress);
-    } else colorAdvisor();
+    }
+    colorAdvisor();
     composer.onkeydown = event => {
       if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
         event.preventDefault();
@@ -1469,6 +1735,10 @@ async function draw() {
       if (sending.has(task.id)) return;
       const button = advisor.querySelector('button');
       const values = Object.fromEntries(new FormData(advisor));
+      if (task.pilot) {
+        values.directRecipient = values.model !== 'workflow';
+        if (!values.directRecipient) values.model = 'codex';
+      }
       const draft = composer.value;
       values.message = draft.trim();
       if (!values.message || values.message.length > 20000) {
@@ -1498,6 +1768,7 @@ async function draw() {
             revise: 'Teilschritt angenommen. Planung gestartet.',
             start: 'Neuer Auftrag angenommen. Planung gestartet.',
             queue: 'Nachricht angekommen. Übergabe beim nächsten Modellaufruf.',
+            'queued-advice': 'Frage vorgemerkt. Die gewählte Rolle antwortet nach dem laufenden Schritt.',
             received: 'Diese Nachricht ist bereits angekommen.'
           };
           inform(task.id, reply.saved ? 'Gesichert.' : receipts[reply.action] || 'Nachricht angekommen.');
@@ -1512,13 +1783,13 @@ async function draw() {
       }
       const chatFeed=tasks.querySelector('.logs');
       appendChatBubble(chatFeed,'Du',values.message,['mine']);
-      const pendingClasses=['advisor-message',modelSelect.value==='claude'?'from-claude':'from-codex'];
-      appendChatBubble(chatFeed,modelSelect.value==='claude'?'Claude':'Codex','Antwort wird erstellt …',pendingClasses);
+      const pendingClasses=['advisor-message',claudeRecipient(modelSelect.value)?'from-claude':'from-codex'];
+      appendChatBubble(chatFeed,advisorNames[modelSelect.value],'Antwort wird erstellt …',pendingClasses);
       const chatPanel=card.querySelector('.conversation-panel');
-      const activityClass=modelSelect.value==='claude'?'model-active-claude':'model-active-codex';
+      const activityClass=claudeRecipient(modelSelect.value)?'model-active-claude':'model-active-codex';
       chatPanel.classList.remove('model-active-claude','model-active-codex');
       chatPanel.classList.add(activityClass);
-      chatPanel.dataset.activeModel=modelSelect.value==='claude'?'Claude':'Codex';
+      chatPanel.dataset.activeModel=advisorNames[modelSelect.value];
       try {
         const reply = await request(`/api/tasks/${task.id}/chat`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(values)});
         if (reply.saved) document.querySelector('#storage-status').textContent = reply.path;
@@ -1604,6 +1875,9 @@ for (const [id, kind] of [['save-checkpoint', 'checkpoint'], ['save-plan', 'paus
     finally { delete button.dataset.saving; button.disabled = !document.querySelector('#chats').value; }
   };
 }
+request('/api/models').then(({ manualModels = [] }) => {
+  manualModelLabels = new Map(manualModels.map(m => [m.key, m.model + ' · ' + m.provider + (m.baseUrl ? ' · ' + new URL(m.baseUrl).host : '')]));
+}).catch(() => {});
 request('/api/pilot').then(async configuration => {
   availablePilot = configuration;
   tasks.dataset.snapshot = '';
@@ -1611,7 +1885,17 @@ request('/api/pilot').then(async configuration => {
   await refreshPilotUsage();
 }).catch(() => {});
 setInterval(refreshPilotUsage, 30_000);
-draw(); refreshServiceStatus(); setInterval(refreshServiceStatus, 2000); setInterval(async () => {
+const initialArt = Promise.allSettled(['/assets/stars-background.jpg', '/assets/sun-sdo.jpg', '/assets/earth-background.jpg'].map(src => {
+  const image = new Image();
+  image.src = src;
+  return image.decode();
+}));
+const interfaceReady = document.readyState === 'loading'
+  ? new Promise(resolve => document.addEventListener('DOMContentLoaded', resolve, { once: true })) : Promise.resolve();
+draw().then(() => Promise.allSettled([solarMotion, orbitalModule, solarSurfaces, initialArt, document.fonts.ready, interfaceReady]))
+  .catch(() => {})
+  .finally(() => window.revealControlCenter?.());
+refreshServiceStatus(); setInterval(refreshServiceStatus, 2000); setInterval(async () => {
   const editing=document.querySelector(".decision-window:focus-within,.advisor-form:focus-within,.pilot-actions:focus-within,#create:focus-within");
   if (!editing) return draw().catch(() => {});
   try {

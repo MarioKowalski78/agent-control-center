@@ -3,6 +3,11 @@ import path from "node:path";
 
 const news = "https://www.anthropic.com/news/models";
 
+export function catalogHomeFor(env, dataDir) {
+  const serviceDataDir = path.join(env.HOME || "", "Library/Application Support/agent-control-center/data");
+  return env.ACC_DATA_DIR && dataDir !== serviceDataDir ? dataDir : env.HOME;
+}
+
 // Veröffentlichungstermine laut Anthropic-Modellankündigungen.
 const releaseDates = {
   "fable-5-2": "2026-11-09", "mythos-5-2": "2026-11-09",

@@ -16,11 +16,6 @@ import { fileURLToPath } from "node:url";
 const project = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const realTasks = path.join(project, "data", "tasks.json");
 
-async function taskStoreHash() {
-  try { return sha256(await readFile(realTasks)); }
-  catch (error) { if (error.code === "ENOENT") return null; throw error; }
-}
-
 async function freePort() {
   const probe = net.createServer();
   await new Promise((resolve, reject) => probe.listen(0, "127.0.0.1", resolve).once("error", reject));
@@ -31,8 +26,96 @@ async function freePort() {
 
 const sha256 = value => createHash("sha256").update(value).digest("hex");
 
+test("Alle vier Chat-Empfänger erreichen ihre Rolle in beiden Abläufen", async () => {
+  const dataDir = await mkdtemp(path.join(tmpdir(), "acc-recipients-"));
+  const mock = path.join(dataDir, "mock-cli");
+  const calls = path.join(dataDir, "calls.jsonl");
+  await writeFile(mock, `#!${process.execPath}
+const fs = require("node:fs");
+const args = process.argv.slice(2);
+fs.appendFileSync(process.env.ACC_TEST_CALLS, JSON.stringify({model:args[args.indexOf("--model")+1], claude:args.includes("-p")}) + "\\n");
+console.log(JSON.stringify({type:"result",result:"Testantwort"}));
+`, { mode: 0o755 });
+  const baseTask = { title:"Test", description:"Test", projectPath:dataDir, status:"neu", discussion:[], logs:[], reports:[], createdAt:new Date().toISOString() };
+  await writeFile(path.join(dataDir, "tasks.json"), JSON.stringify([
+    {...baseTask,id:"legacy"}, {...baseTask,id:"pilot",pilot:{status:"done",phase:"codeReview",step:1,plan:""}},
+    {...baseTask,id:"queued",pilot:{status:"done",phase:"codeReview",step:1,plan:""},
+      discussion:[{role:"Du",text:"Was ist offen?",messageId:"queued-question",recipient:"claude-code",advice:true,directedAdvice:true,queuedAdvisor:true,at:new Date().toISOString()}]}
+  ]));
+  const port = await freePort();
+  const child = spawn(process.execPath, [path.join(project, "server.mjs")], {
+    cwd:project, env:{...process.env,ACC_DATA_DIR:dataDir,PORT:String(port),CLAUDE_BIN:mock,CODEX_BIN:mock,ACC_TEST_CALLS:calls}, stdio:"ignore"
+  });
+  const exited = new Promise(resolve => child.once("exit", resolve));
+  try {
+    const base = `http://127.0.0.1:${port}`;
+    let ready = false;
+    for (let i=0; i<60 && !ready; i++) {
+      ready = await fetch(base + "/api/health").then(r=>r.ok,()=>false);
+      if (!ready) await new Promise(resolve=>setTimeout(resolve,50));
+    }
+    assert.ok(ready);
+    const roles = ["chatgpt","claude","codex","claude-code"];
+    for (const id of ["legacy","pilot"]) {
+      for (const model of roles) {
+        const response = await fetch(`${base}/api/tasks/${id}/chat`, {
+          method:"POST", headers:{"content-type":"application/json"},
+          body:JSON.stringify({model,message:id==="pilot" ? "Starte eine Erklärung des Stands" : "Was ist der Stand?",
+            directRecipient:id==="pilot",messageId:id+"-"+model})
+        });
+        assert.equal(response.status,200, await response.text());
+      }
+    }
+    let tasks;
+    for (let i=0;i<100;i++) {
+      tasks = await (await fetch(base+"/api/tasks")).json();
+      if (tasks.find(t=>t.id==="queued")?.discussion.some(e=>e.answerTo==="queued-question")) break;
+      await new Promise(resolve=>setTimeout(resolve,100));
+    }
+    const invocations = (await readFile(calls,"utf8")).trim().split("\n").map(JSON.parse);
+    assert.equal(invocations.length,9);
+    assert.equal(invocations.filter(c=>c.claude).length,5);
+    for (const task of tasks.filter(t=>t.id!=="queued")) assert.deepEqual(task.discussion.filter(e=>e.role==="Beratung").map(e=>e.advisorRole),roles);
+    assert.equal(tasks.find(t=>t.id==="queued").discussion.find(e=>e.answerTo==="queued-question").advisorRole,"claude-code");
+  } finally {
+    child.kill("SIGTERM");
+    await exited;
+    await rm(dataDir,{recursive:true,force:true});
+  }
+});
+
+test("Claude-Prüfung erkennt einen Anmeldefehler im Assistant-Ereignis", async () => {
+  const dataDir = await mkdtemp(path.join(tmpdir(), "acc-claude-check-"));
+  const mock = path.join(dataDir, "claude");
+  await writeFile(mock, `#!${process.execPath}
+console.log(JSON.stringify({type:"assistant",is_api_error_message:true,error:"authentication_failed",message:{content:[{type:"text",text:"Failed to authenticate: OAuth session expired"}]}}));
+console.log(JSON.stringify({type:"result",subtype:"error_during_execution",is_error:true,errors:[]}));
+`, { mode: 0o755 });
+  const port = await freePort();
+  const child = spawn(process.execPath, [path.join(project, "server.mjs")], {
+    cwd: project, env: { ...process.env, ACC_DATA_DIR: dataDir, PORT: String(port), CLAUDE_BIN: mock }, stdio: "ignore"
+  });
+  const exited = new Promise(resolve => child.once("exit", resolve));
+  try {
+    const base = `http://127.0.0.1:${port}`;
+    let ready = false;
+    for (let i = 0; i < 60 && !ready; i++) {
+      ready = await fetch(base + "/api/health").then(r => r.ok, () => false);
+      if (!ready) await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    assert.ok(ready);
+    const response = await fetch(base + "/api/claude/check", { method: "POST" });
+    assert.equal(response.status, 502);
+    assert.match((await response.json()).error, /Anmeldung/);
+  } finally {
+    child.kill("SIGTERM");
+    await exited;
+    await rm(dataDir, { recursive: true, force: true });
+  }
+});
+
 test("health reports process state using an isolated data directory", async () => {
-  const originalHash = await taskStoreHash();
+  const originalHash = await readFile(realTasks).then(sha256, error => { if (error.code === "ENOENT") return null; throw error; });
   const dataDir = await mkdtemp(path.join(tmpdir(), "acc-health-data-"));
   const port = await freePort();
   const child = spawn(process.execPath, [path.join(project, "server.mjs")], {
@@ -64,7 +147,7 @@ test("health reports process state using an isolated data directory", async () =
     assert.equal(body.tasks, 0);
     assert.equal(body.activeRuns, 0);
     assert.doesNotMatch(JSON.stringify(body), /tasks\.json|\/private\/tmp|title|conversation/i);
-    assert.equal(await taskStoreHash(), originalHash, "real task store changed during test");
+    assert.equal(await readFile(realTasks).then(sha256, error => { if (error.code === "ENOENT") return null; throw error; }), originalHash, "real task store changed during test");
   } finally {
     child.kill("SIGTERM");
     await new Promise(resolve => child.once("exit", resolve));
