@@ -1,5 +1,7 @@
 # Agent Control Center
 
+[Featureliste](docs/features.de.md)
+
 ## Browser und DevTools für Agenten
 
 Nach `npm ci` nutzen die vier Rollen Chrome DevTools MCP. Installiere Chrome für die automatische Erkennung. Der Browser startet unsichtbar mit einem frischen, isolierten Profil. Planung und Prüfung untersuchen Seiten, Konsole und Netzwerk. Die Umsetzung kann zusätzlich Seiten bedienen und Performance messen. Persönliche Browserprofile bleiben ungenutzt. Mit `node tools/browser-mcp-smoke.mjs` prüfst du eine lokale Testseite.
