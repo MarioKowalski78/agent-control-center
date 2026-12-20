@@ -1,3 +1,4 @@
+import { recoveryOffer, recoveryPrompt } from "./recovery.mjs";
 import { validateProvider } from "./providers.mjs";
 import { catalogHomeFor, localModels, modelOptionsFor, publishedModels } from "./model-catalog.mjs";
 import { checkModelAccess } from "./model-access.mjs";
@@ -862,6 +863,7 @@ function reviewPlanText(pool, omitted) {
   ].filter(Boolean).join("\n\n");
 }
 function stagePrompt(task, stage) {
+  if (stage === "codex-repair") return recoveryPrompt(task.recovery);
   const title = `Aufgabe: ${task.title}\n\n${task.description}`;
   const isPlanReview = stage.startsWith("codex-plan-") || stage === "claude-plan-response";
   const debate = task.planDebate || [];
@@ -1226,7 +1228,7 @@ async function startLegacyRun(task, stage) {
   const runDirectory = path.join(dataDir, "runs", task.id);
   await mkdir(runDirectory, { recursive: true });
   const traceFile = path.join(runDirectory, `${runId}.jsonl`);
-  const child = spawn(bin, args, { cwd: task.projectPath, env: childEnv, stdio: ["ignore", "pipe", "pipe"], detached: true });
+  const child = spawn(bin, args, { cwd: stage === "codex-repair" && task.recovery?.kind === "configuration" ? root : task.projectPath, env: childEnv, stdio: ["ignore", "pipe", "pipe"], detached: true });
   child.runId = runId;
   child.traceFile = traceFile;
   child.stage = stage;
@@ -1375,9 +1377,9 @@ async function startLegacyRun(task, stage) {
     else if (child.stopRequested || task.stopRequested || signal) task.status = "Gestoppt";
     else if (failedCode) {
       task.status = "Fehler";
-      task.resumeStage = stage;
+      task.resumeStage = stage === "codex-repair" ? task.recovery?.stage || stage : stage;
       const classified = pilotFailure(failure, rejectedReset && rejectedReset <= 8.64e15 ? new Date(rejectedReset).toISOString() : null);
-      task.failureAdvice = { message: classified.message, suggestion: failureGuidance(classified), at: new Date().toISOString() };
+      task.failureAdvice = { kind: classified.kind, message: classified.message, suggestion: failureGuidance(classified), at: new Date().toISOString() };
       if (classified.kind === "limit" && classified.retryAt && task.limitRetryStage !== stage) {
         task.limitResume = { stage, at: classified.retryAt };
       }
@@ -1409,6 +1411,18 @@ async function startLegacyRun(task, stage) {
           task.status = "Planfreigabe nötig";
         }
       } else task.status = "Blockiert";
+    }
+    else if (stage === "codex-repair") {
+      if (/^REPARIERT\b/i.test(report)) {
+        task.status = "Gestoppt";
+        task.resumeStage = task.recovery.stage;
+        task.recovery.completed = true;
+        next = task.recovery.stage;
+      } else {
+        task.status = "Fehler";
+        task.resumeStage = task.recovery.stage;
+        pushLog(task, "System", "Reparatur nicht bestätigt. Der ursprüngliche Schritt bleibt pausiert.");
+      }
     }
     else if (stage === "claude-plan-response") {
       task.planDebate ??= [];
@@ -1492,6 +1506,20 @@ async function startLegacyRun(task, stage) {
       await persistTask(task);
       await stopLiveChangePolling(task.id);
       return;
+    }
+    if (stage === "codex-repair") {
+      const recovery = task.recovery;
+      if (!recovery?.completed || !next) {
+        task.status = "Fehler";
+        task.resumeStage = recovery?.stage || stage;
+        task.failureAdvice = { kind: "manual", message: "Die Reparatur konnte nicht bestätigt werden.", suggestion: "Prüfe den Reparaturbericht. Der ursprüngliche Schritt bleibt gespeichert.", at: new Date().toISOString() };
+        await persistTask(task);
+        await stopLiveChangePolling(task.id);
+        return;
+      }
+      delete task.resumeStage;
+      task.resumeNote = "Die freigegebene Reparatur wurde geprüft. Setze den gespeicherten ursprünglichen Schritt fort.";
+      pushLog(task, "System", "Reparatur bestätigt. Der ursprüngliche Schritt wird fortgesetzt.");
     }
     if (!next) { await stopLiveChangePolling(task.id); return; }
     try {
@@ -1724,11 +1752,18 @@ await init();
 if (existsSync(settingsFile)) Object.assign(settings, JSON.parse(await readFile(settingsFile,"utf8")));
 const startupTasks = await load();
 for (const task of startupTasks) {
+  if (task.status === "Fehler" && task.failureAdvice && !task.failureAdvice.kind) {
+    const recent = (task.logs || []).slice(-4).map(entry => entry.text || "").join("\n");
+    task.failureAdvice.kind = pilotFailure(recent).kind;
+    await persistTask(task);
+  }
+}
+for (const task of startupTasks) {
   if (task.pilot || task.status !== "Fehler" || task.resumeStage !== "claude-review" || task.failureAdvice) continue;
   const recent = (task.logs || []).slice(-4).map(entry => entry.text || "").join("\n");
   if (!/was read as a value of --allowedTools/i.test(recent)) continue;
   const failure = pilotFailure(recent);
-  task.failureAdvice = { message: failure.message, suggestion: "Die Argumentübergabe wurde korrigiert. Der gespeicherte Prüfschritt kann mit „Vorgang fortsetzen“ erneut gestartet werden.", at: new Date().toISOString() };
+  task.failureAdvice = { kind: failure.kind, message: failure.message, suggestion: "Die Argumentübergabe wurde korrigiert. Der gespeicherte Prüfschritt kann mit „Vorgang fortsetzen“ erneut gestartet werden.", at: new Date().toISOString() };
   await persistTask(task);
 }
 for (const task of startupTasks) {
@@ -2108,7 +2143,7 @@ const server = http.createServer(async (req, res) => {
       await rm(path.join(dataDir, "runs"), { recursive: true, force: true });
       return send(res, 200, { ok: true });
     }
-    const match = url.pathname.match(/^\/api\/tasks\/([^/]+)(?:\/(run|resume|stop|decision|plan-approval|plan-dismiss|reset|chat|consult|consultation-direction|audit|audit-implement|implementation-start|plan-review|pilot|save))?$/);
+    const match = url.pathname.match(/^\/api\/tasks\/([^/]+)(?:\/(run|resume|repair|stop|decision|plan-approval|plan-dismiss|reset|chat|consult|consultation-direction|audit|audit-implement|implementation-start|plan-review|pilot|save))?$/);
     if (match) {
       const [, id, action] = match;
       if (action === "stop" && req.method === "POST") {
@@ -2430,6 +2465,23 @@ const server = http.createServer(async (req, res) => {
         await persistTask(task);
         return send(res, 202, task);
       }
+    if (action === "repair" && req.method === "POST") {
+      if (runners.has(id) || legacyStarting.has(id) || pauseRequests.has(id) || projectBusy(task)) return send(res, 409, { error: "Der Vorgang oder das Projekt wird bereits bearbeitet." });
+      if (task.status !== "Fehler" || !task.resumeStage || !recoveryOffer(task.failureAdvice?.kind)) return send(res, 409, { error: "Für diesen Fehler ist keine automatische Reparatur verfügbar." });
+      const stage = task.resumeStage;
+      task.recovery = { kind: task.failureAdvice.kind, message: task.failureAdvice.message, traceFile: task.lastRunInfo?.traceFile, stage, approvedAt: new Date().toISOString(), completed: false };
+      pushLog(task, "Deine Entscheidung", "Du hast die technische Reparatur und anschließende Fortsetzung freigegeben.");
+      try { await startRun(task, "codex-repair"); }
+      catch (error) {
+        task.status = "Fehler";
+        task.resumeStage = stage;
+        task.failureAdvice = { kind: "manual", message: "Die Reparatur konnte nicht gestartet werden.", suggestion: error.message, at: new Date().toISOString() };
+        await persistTask(task);
+        return send(res, 409, { error: error.message });
+      }
+      await persistTask(task);
+      return send(res, 202, task);
+    }
     if (action === "resume" && req.method === "POST") {
       if (runners.has(id) || pauseRequests.has(id)) return send(res, 409, { error: "Dieser Vorgang wird gerade bearbeitet." });
       if (!["Gestoppt", "Fehler"].includes(task.status)) return send(res, 409, { error: "Diese Aufgabe kann an dieser Stelle nicht fortgesetzt werden." });

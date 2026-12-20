@@ -1684,6 +1684,24 @@ async function draw() {
       }
       catch(error){alert(error.message); start.disabled=false;}
     };
+    if (task.status === 'Fehler' && task.resumeStage && ['configuration','connection','error'].includes(task.failureAdvice?.kind)) {
+      const repair = document.createElement('button');
+      repair.type = 'button';
+      repair.className = 'purple-action';
+      repair.textContent = 'Beheben und fortsetzen';
+      repair.title = 'Gibt die technische Reparatur und anschließende Fortsetzung frei.';
+      repair.onclick = async () => {
+        repair.disabled = true;
+        try {
+          await request('/api/tasks/'+task.id+'/repair', {method:'POST'});
+          await draw();
+        } catch (error) {
+          repair.textContent = 'Start fehlgeschlagen: ' + error.message;
+          repair.disabled = false;
+        }
+      };
+      card.querySelector('.buttons').prepend(repair);
+    }
     card.querySelector('.buttons').prepend(start);
     const consult = document.createElement('button');
     consult.type = 'button';
