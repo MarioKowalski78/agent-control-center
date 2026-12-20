@@ -886,7 +886,7 @@ function stagePrompt(task, stage) {
   ].filter(Boolean).map(section => `\n\n${section}`).join("");
   const advisorDecisions = discussionDecisionMemory(task);
   const projectMemory = task.projectMemory || carryForwardProjectMemory(task, false) || "Kein gespeicherter Projektplan aus einer früheren Aufgabe.";
-  const prior = `Projektgedächtnis aus früheren oder zurückgestellten Vorgängen:\n${projectMemory}\n\nFestgehaltene Entscheidungen aus der Modellberatung (verbindlich, bis der Benutzer sie ändert; spätere Entscheidungen ersetzen ältere zum selben Punkt):\n${advisorDecisions || "Keine zusätzlichen Entscheidungen gespeichert."}\nStelle bereits beantwortete Fragen nicht erneut.\n\nKompakter Kontext aus dem letzten Vorgang im selben Projekt:\n${task.previousTaskContext || "Kein vorheriger Vorgang mit Ergebnis gespeichert."}\n\nVorrangregel: Die neueste ausdrückliche Klarstellung des Projektleiters ist maßgeblich. Prüfe historische Befunde am aktuellen Stand.\n\nKompakte Übergabe dieses Vorgangs:\n${brief(task)}\n${isPlanReview ? planConversation : `Freigegebener Plan:\n${task.approvedPlan || task.planReport || brief(task)}`}\nBenutzerentscheidungen: ${JSON.stringify(task.choices || [])}${continuation}`;
+  const prior = `Projektgedächtnis aus früheren oder zurückgestellten Vorgängen:\n${projectMemory}\n\nFestgehaltene Entscheidungen aus der Modellberatung (verbindlich, bis der Benutzer sie ändert; spätere Entscheidungen ersetzen ältere zum selben Punkt):\n${advisorDecisions || "Keine zusätzlichen Entscheidungen gespeichert."}\nStelle bereits beantwortete Fragen nicht erneut.\n\nKompakter Kontext aus dem letzten Vorgang im selben Projekt:\n${task.previousTaskContext || "Kein vorheriger Vorgang mit Ergebnis gespeichert."}\n\nVorrangregel: Die neueste ausdrückliche Klarstellung des Projektleiters ist maßgeblich. Prüfe historische Befunde am aktuellen Stand.\n\nKompakte Übergabe dieses Vorgangs:\n${brief(task)}\n${isPlanReview ? planConversation : `Freigegebener Plan:\n${task.approvedPlan || task.planReport || brief(task)}`}\nBenutzerentscheidungen: ${JSON.stringify(task.choices || [])}${authoritativeScopeFor(task)}${continuation}`;
   const stages = {
     "claude-plan": "Lies Projekt, Regeln und Übergabe. Plane genau einen konkreten nächsten Arbeitsschritt mit Prüfkriterien für Codex. Beginne den Abschlussbericht mit WEITER auf eigener Zeile. Bei fehlender Voraussetzung beginne mit BLOCKIERT. Bei Varianten gilt die Entscheidungsregel.",
     "codex-plan-review": "Du prüfst ausschließlich Claude's Plan, änderst keine Projektdateien und führst keine Änderungen aus. Lies die nötigen Projektregeln und relevanten Dateien, um Schwächen, fehlende Prüfschritte oder Risiken konkret zu belegen. Berücksichtige den bisherigen Austausch. Erste Zeile genau PLAN BESTÄTIGT, wenn du keine sinnvolle Verbesserung siehst; sonst ÄNDERUNGSVORSCHLAG. Bei einem Vorschlag: nenne knapp den konkreten Unterschied, Beleg, erwarteten Nutzen und mögliche Nachteile. Keine Alternativen selbst auswählen, wenn das eine konstruktive Entscheidung wäre; dann nutze das Entscheidungsformat. Halte dich an die Rundengrenze im Rollenvertrag.",
@@ -1391,11 +1391,11 @@ async function startLegacyRun(task, stage) {
       task.pendingDecisionStage = stage;
       task.status = "Entscheidung nötig";
       task.handoff = report.slice(0, 4000);
-    } else if (/^BLOCKIERT\b/i.test(report) && task.approvedPlanAt && ["codex-implement", "codex-escalated", "claude-review"].includes(stage)) {
+    } else if (/^(?:BLOCKIERT|HINDERNIS)\b/i.test(report) && task.approvedPlanAt && ["codex-implement", "codex-escalated", "claude-review"].includes(stage)) {
       task.handoff = report.slice(0, 4000);
       pushLog(task, "System", "Offener Befund geht zur Behebung und erneuten Prüfung an die Umsetzung.");
       next = "codex-implement";
-    } else if (!report || /^BLOCKIERT\b/i.test(report)) task.status = "Blockiert";
+    } else if (!report || /^(?:BLOCKIERT|HINDERNIS)\b/i.test(report)) task.status = "Blockiert";
     else if (["codex-plan-review", "codex-plan-confirm"].includes(stage)) {
       task.planDebate ??= [];
       task.planDebate.push({ role: "Codex", stage, text: report });
