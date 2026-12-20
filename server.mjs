@@ -2484,7 +2484,10 @@ const server = http.createServer(async (req, res) => {
     }
     if (action === "resume" && req.method === "POST") {
       if (runners.has(id) || pauseRequests.has(id)) return send(res, 409, { error: "Dieser Vorgang wird gerade bearbeitet." });
-      if (!["Gestoppt", "Fehler"].includes(task.status)) return send(res, 409, { error: "Diese Aufgabe kann an dieser Stelle nicht fortgesetzt werden." });
+      const input = await body(req);
+      const approvedBlocked = task.status === "Blockiert" && Boolean(task.approvedPlanAt && task.lastStage && input.message?.trim());
+      if (!["Gestoppt", "Fehler"].includes(task.status) && !approvedBlocked) return send(res, 409, { error: "Diese Aufgabe kann an dieser Stelle nicht fortgesetzt werden." });
+      if (projectBusy(task)) return send(res, 409, { error: "Das Projekt wird bereits bearbeitet." });
       await readPause(task);
       if (task.pausedBefore) {
         task.status = task.pausedBefore;
@@ -2497,7 +2500,6 @@ const server = http.createServer(async (req, res) => {
       delete task.resumeStage;
       delete task.limitResume;
       delete task.limitRetryStage;
-      const input = await body(req);
       task.resumeNote = input.message?.trim() || "Setze am unterbrochenen Arbeitsschritt fort. Prüfe zuerst den letzten gespeicherten Stand.";
       task.discussion ??= [];
       task.discussion.push({ at: new Date().toISOString(), role: "Du", text: task.resumeNote });
