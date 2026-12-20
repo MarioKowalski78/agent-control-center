@@ -449,10 +449,8 @@ function advance(state, answer) {
       const key = state.sourceChecksum || "reports:" + createHash("sha256")
         .update(JSON.stringify([state.result, answer])).digest("hex");
       if (state.lastFindingChecksum === key) {
-        pauseForReview(state, state.sourceChecksum
-          ? "Zwei aufeinanderfolgende Codebefunde betreffen denselben Quellstand. Prüfe den fehlenden Fortschritt."
-          : "Umsetzungsbericht und Prüfbefund wiederholen sich unverändert. Prüfe den fehlenden Fortschritt.");
-        state.failure.stalled = true;
+        state.review += "\nDer Quellstand ist unverändert. Untersuche die Ursache des fehlenden Fortschritts und wähle einen anderen zulässigen Lösungsweg.";
+        transitionPhase(state, "implementation");
       } else {
         transitionPhase(state, "implementation");
         state.lastFindingChecksum = key;

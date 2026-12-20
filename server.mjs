@@ -825,7 +825,7 @@ function reviewRoute(task, report) {
     task.precisionFailures = 0;
     return "codex-implement";
   }
-  if (task.lastCodingEscalated) return "Weitere Entscheidung nötig";
+  if (task.lastCodingEscalated) return "codex-escalated";
   if (task.lastCodingRole === "Codex") task.precisionFailures = (task.precisionFailures || 0) + 1;
   else task.precisionFailures = 0;
   return task.precisionFailures >= 2 ? "codex-escalated" : "codex-implement";
