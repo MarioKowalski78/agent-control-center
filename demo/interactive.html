@@ -1,0 +1,99 @@
+<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Agent Control Center · Interaktive Demo</title>
+<style>/* CSS */
+html,body{height:100%;margin:0;overflow:hidden}
+body{background-color:#090d14}
+main{height:100dvh;display:flex;flex-direction:column;max-width:none;padding:12px 20px;box-sizing:border-box;gap:8px}
+.mission-deck{flex:1;min-height:0;display:block;position:relative}
+.mission-scene{height:100%;container-type:inline-size}
+.mission-scene .solar-system{height:100%;min-height:0;--planet-size:clamp(54px,9cqw,130px);--sun-size:clamp(96px,16cqw,230px)}
+#open-control{position:absolute;left:2px;top:45%;writing-mode:vertical-rl;z-index:10}
+#control-drawer{position:absolute;z-index:20;left:40px;top:8%;max-height:88%;overflow:auto}
+#control-drawer[hidden]{display:none}
+#work{flex:0 0 34%;min-height:140px;display:grid;grid-template-columns:1fr 1fr;gap:10px}
+#work section{background:#0b1528dc;border:1px solid #53667e;border-radius:12px;padding:12px;overflow:auto;min-width:0}
+#work h3{margin:0 0 8px;font-size:15px}
+#work p{margin:6px 0}
+#bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#bar button[aria-pressed=true]{background:#b4a0f4;color:#101124}
+#bar small{margin-left:auto;color:#b8c7dd}
+#steps{display:flex;gap:5px;flex-wrap:wrap}
+#steps button{font-size:13px;padding:7px 10px}
+.demo-note{font-size:12px;color:#b8c7dd}
+</style></head><body><div class="stellar-sky"></div>
+<main><div id="bar"><strong>Agent Control Center</strong><small>Interaktive Demo · Simulation</small></div>
+<section class="mission-deck"><div class="mission-scene"><section class="solar-system" aria-label="Agenten"></section></div>
+<button id="open-control" aria-expanded="false">Leitstand</button>
+<aside id="control-drawer" hidden><header><strong>Leitstand</strong><button id="close">×</button></header>
+<section><label>Umlaufgeschwindigkeit <input id="speed" type="range" min="0" max="30" step="5" value="5"></label></section>
+<details open><summary>Modelle &amp; API</summary>
+<label>Rolle <select id="role"></select></label><label>Modell <select id="model"></select></label>
+<button id="save">Speichern</button>
+<details><summary>Modell manuell hinzufügen</summary><label>Modell-ID <input id="custom"></label><label>Serveradresse <input id="endpoint" placeholder="http://localhost:1234/v1"></label><button id="add">Eintragen</button></details>
+<p id="saved" role="status"></p></details></aside></section>
+<div id="work"><section><h3>Chatverlauf</h3><div id="chat" role="log"></div><form id="message-form"><label>Nachricht <input id="message" required placeholder="Frage zur Aufgabe"></label><button>Senden</button></form></section><section><h3>Live-Arbeit</h3><div id="live" aria-live="polite"></div></section></div>
+<div id="steps"></div><div class="demo-note">Wähle einen Schritt oder Planeten. Alle Aktionen laufen lokal ohne Modellaufrufe.</div>
+</main><script type="module">
+const sources=/* MODULES */;
+const urls={};
+for(const [name,source] of Object.entries(sources)){
+ let js=source;
+ for(const [id,url] of Object.entries(urls)){
+  for(const path of ['./'+id+'.js','./'+id.split('/').pop()+'.js']) js=js.replaceAll("'"+path+"'","'"+url+"'");
+ }
+ urls[name]=URL.createObjectURL(new Blob([js],{type:'text/javascript'}));
+}
+const $=id=>document.getElementById(id);
+const {mountRotatingSurfaces}=await import(urls['solar-surface']);
+const {mountOrbitalEngine}=await import(urls['orbital-engine']);
+const motion=await import(urls['solar-motion']);
+const panel=document.querySelector('.solar-system');
+panel.innerHTML='<div class="solar-sun"></div><div class="solar-sun-content"><div class="solar-sun-text"><strong id="stage"></strong><div id="actor" class="solar-status"></div></div></div>';
+const names={chatgpt:'ChatGPT',claude:'Claude',codex:'Codex','claude-code':'Claude Code'};
+for(const [id,name] of Object.entries(names)){
+ const b=document.createElement('button');b.className='solar-planet';b.dataset.actor=id;
+ b.innerHTML='<span class="planet-name">'+name+'</span>';panel.append(b);
+}
+motion.attach(panel);
+mountRotatingSurfaces(panel);
+const engine=mountOrbitalEngine(panel);
+const steps=[
+ ['Auftrag','chatgpt','Du','Bitte behebe fehlende Suchtreffer auf der letzten Seite.','Auftrag erhalten.'],
+ ['Planung','chatgpt','ChatGPT','Ich prüfe die Seitennavigation und ergänze einen Test.','Plan wird erstellt.'],
+ ['Planprüfung','claude','Claude','Der Plan braucht zusätzlich einen Test für doppelte Treffer.','Plan geprüft. Korrektur aufgenommen.'],
+ ['Coding','codex','Codex','Ich ändere die Seitennavigation und ergänze die Tests.','Implementierung und Tests laufen.'],
+ ['Codeprüfung','claude-code','Claude Code','Ich prüfe die Änderungen und die Testergebnisse.','Diff wird unabhängig geprüft.'],
+ ['Abschluss','claude-code','Claude Code','Beide Testfälle bestehen. Die Änderung ist geprüft.','Auftrag abgeschlossen.']
+];
+function show(i){
+ const [title,id,author,message,activity]=steps[i];
+ $('stage').textContent=title;$('actor').textContent=names[id]+' arbeitet';
+ for(const b of panel.querySelectorAll('button')) b.classList.toggle('is-active',b.dataset.actor===id);
+ engine.setAgents([[id,[names[id].toUpperCase(),title.toUpperCase(),'DEMO']]]);
+ $('chat').replaceChildren();
+ for(const [, ,who,msg] of steps.slice(0,i+1)){
+  const p=document.createElement('p');p.textContent=who+' · '+msg;$('chat').append(p);
+ }
+ $('live').textContent=activity;
+ [...$('steps').children].forEach((b,j)=>b.setAttribute('aria-pressed',String(i===j)));
+}
+steps.forEach(([title],i)=>{const b=document.createElement('button');b.textContent=title;b.onclick=()=>show(i);$('steps').append(b)});
+panel.querySelectorAll('button').forEach(b=>b.onclick=()=>show(steps.findIndex(s=>s[1]===b.dataset.actor)));
+function drawer(open){$('control-drawer').hidden=!open;$('open-control').setAttribute('aria-expanded',String(open))}
+$('open-control').onclick=()=>drawer($('control-drawer').hidden);$('close').onclick=()=>drawer(false);
+document.addEventListener('keydown',e=>{if(e.key==='Escape')drawer(false)});
+$('speed').oninput=e=>motion.setSpeed(e.target.value);
+const models={};for(const [id,name] of Object.entries(names)){
+ $('role').add(new Option(name,id));models[id]=name;
+}
+function choices(){$('model').replaceChildren(...Object.entries(models).map(([id,name])=>new Option(name,id)));$('model').value=$('role').value}
+$('role').onchange=choices;choices();
+$('save').onclick=()=>{$('saved').textContent='Gespeichert für diese Demo: '+$('model').selectedOptions[0].textContent};
+$('add').onclick=()=>{const id=$('custom').value.trim();if(!id||!$('endpoint').value.trim()){$('saved').textContent='Modell-ID und Serveradresse fehlen.';return}models[id]=id;choices();$('model').value=id;$('saved').textContent='Modell hinzugefügt.'};
+$('message-form').onsubmit=e=>{
+ e.preventDefault();const input=$('message'), value=input.value.trim();if(!value)return;
+ for(const text of ['Du · '+value,'Demo · Die Nachricht wurde im simulierten Chat aufgenommen.']){const p=document.createElement('p');p.textContent=text;$('chat').append(p)}
+ input.value='';$('chat').lastElementChild.scrollIntoView({block:'nearest'});
+};
+show(0);
+</script><!-- licenses --></body></html>

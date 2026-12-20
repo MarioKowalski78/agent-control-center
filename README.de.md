@@ -15,7 +15,7 @@ In einer Minute siehst du die Übergabe zwischen Claude und Codex, die Modellwah
 
 [![Agent Control Center – Video](docs/media/agent-control-center-demo.jpg)](https://mariokowalski78.github.io/agent-control-center/demo/)
 
-[▶ Video](https://mariokowalski78.github.io/agent-control-center/demo/) · [MP4](https://mariokowalski78.github.io/agent-control-center/demo/agent-control-center-original.mp4)
+[Interaktive Demo](https://mariokowalski78.github.io/agent-control-center/demo/) · [Video](https://mariokowalski78.github.io/agent-control-center/demo/agent-control-center-original.mp4)
 
 ![Zwei simulierte Aufgaben im Leitstand](docs/preview.png)
 
@@ -23,7 +23,7 @@ In einer Minute siehst du die Übergabe zwischen Claude und Codex, die Modellwah
 
 Auf GitHub **Code → Download ZIP** wählen, die Datei entpacken und **Demo.html** doppelklicken. Ein Klick auf einen Planeten zeigt seine Rolle. Unter **Quota pause** siehst du, wie der Autor weitere Nachweise sammeln kann, während die unabhängige Prüfung offenbleibt.
 
-Die englische Demo simuliert den Ablauf offline. Sie benötigt weder Abos noch Zugangsdaten, Modellaufrufe oder einen Projektordner. Die Animation braucht einen aktuellen Browser mit WebGL 2.
+Die deutsche Demo simuliert den Ablauf offline. Sie benötigt weder Abos noch Zugangsdaten, Modellaufrufe oder einen Projektordner. Die Animation braucht einen aktuellen Browser mit WebGL 2.
 
 ## Desktop-App und Quellcode
 
