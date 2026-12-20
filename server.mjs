@@ -817,17 +817,8 @@ function projectHistoryMemory(tasks, projectPath, excludeId = null) {
   if (latestCompleted && !chosen.some(task => task.id === latestCompleted.id)) chosen.push(latestCompleted);
   return chosen.sort((a,b) => b.createdAt.localeCompare(a.createdAt)).map(task => carryForwardProjectMemory(task, true, 1900)).filter(Boolean).join("\n\n---\n\n").slice(-7600);
 }
-function reviewRoute(task, report) {
-  const retry = /^NACHBESSERN[ \t]*(?:\r?\n|$)/i.test(report);
-  if (!retry && !/^WEITER[ \t]*(?:\r?\n|$)/i.test(report)) return "Blockiert";
-  if (!retry) {
-    task.precisionFailures = 0;
-    return "codex-implement";
-  }
-  if (task.lastCodingEscalated) return "codex-escalated";
-  if (task.lastCodingRole === "Codex") task.precisionFailures = (task.precisionFailures || 0) + 1;
-  else task.precisionFailures = 0;
-  return task.precisionFailures >= 2 ? "codex-escalated" : "codex-implement";
+function reviewRoute(report) {
+  return /^(?:NACHBESSERN|WEITER)[ \t]*(?:\r?\n|$)/i.test(report) ? "codex-implement" : "Blockiert";
 }
 // All user clarifications that govern a handed-over task: those of its origin and its own.
 function handoffClarifications(task) {
@@ -1210,7 +1201,8 @@ async function startRun(task, stage) {
   if (pilotActiveFor(task)) throw new Error("In diesem Projekt arbeitet gerade der Vierer-Pilot.");
   legacyStarting.set(task.id, task);
   try {
-    return await startLegacyRun(task, stage);
+    // Resume old escalations with the currently configured model.
+    return await startLegacyRun(task, stage === "codex-escalated" ? "codex-implement" : stage);
   } finally {
     legacyStarting.delete(task.id);
   }
@@ -1445,7 +1437,7 @@ async function startLegacyRun(task, stage) {
     else if (role === "Claude" && stage === "claude-review" && /^FERTIG\b/i.test(report)) task.status = "Fertig";
     else if (stage === "claude-review") {
       task.handoff = report.slice(0, 4000);
-      const route = reviewRoute(task, report);
+      const route = reviewRoute(report);
       if (route.startsWith("codex-")) next = route;
       else task.status = route;
     }
