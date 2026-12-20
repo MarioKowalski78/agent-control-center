@@ -898,3 +898,65 @@ test("Clear waits for a final report and rechecks for a model started during fin
     });
   }
 });
+
+test("legacy review resumes once after a provider limit resets", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "acc-limit-resume-"));
+  const port = await freePort();
+  const base = `http://127.0.0.1:${port}`;
+  const mock = path.join(dir, "claude-mock");
+  const projects = ["success", "repeat"].map(name => path.join(dir, name));
+  for (const project of projects) await mkdir(project);
+  await writeFile(mock, `#!${process.execPath}
+const fs = require("node:fs");
+const path = require("node:path");
+const counter = path.join(process.cwd(), "calls");
+const count = fs.existsSync(counter) ? Number(fs.readFileSync(counter, "utf8")) : 0;
+fs.writeFileSync(counter, String(count + 1));
+if (!count || path.basename(process.cwd()) === "repeat") {
+  console.log(JSON.stringify({type:"assistant", is_api_error_message:true,
+    api_error_params:{rate_limit_info:{status:"rejected", rateLimitType:"five_hour", resetsAt:(Date.now()+700)/1000}},
+    message:{content:[{type:"text",text:"You've hit your 5-hour limit"}]}}));
+  console.log(JSON.stringify({type:"result",is_error:true,result:"You've hit your 5-hour limit"}));
+  process.exitCode = path.basename(process.cwd()) === "repeat" ? 0 : 1;
+} else console.log(JSON.stringify({type:"result",result:"FERTIG\\nPrüfung abgeschlossen."}));
+`, { mode: 0o755 });
+  await writeFile(path.join(dir, "tasks.json"), JSON.stringify(projects.map((projectPath, index) => ({
+    id: String(index), title: "Test", description: "Test", projectPath, status: "Fehler",
+    lastStage: "claude-review", logs: [], reports: [], discussion: []
+  }))));
+  const child = spawn(process.execPath, [path.join(project, "server.mjs")], {
+    env: { ...process.env, ACC_ISOLATED: "1", ACC_DATA_DIR: dir, PORT: String(port), CLAUDE_BIN: mock },
+    stdio: "ignore"
+  });
+  const exited = new Promise(resolve => child.once("exit", resolve));
+  const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+  try {
+    let ready = false;
+    for (let i = 0; i < 80 && !ready; i++) {
+      ready = await fetch(base + "/api/health").then(r => r.ok, () => false);
+      if (!ready) await wait(50);
+    }
+    assert.ok(ready);
+    for (let i = 0; i < projects.length; i++) {
+      const response = await fetch(`${base}/api/tasks/${i}/resume`, {
+        method: "POST", headers: { "content-type": "application/json" }, body: "{}"
+      });
+      assert.equal(response.status, 202);
+    }
+    let tasks;
+    for (let i = 0; i < 200; i++) {
+      await wait(100);
+      tasks = await readFile(path.join(dir, "tasks.json"), "utf8").then(JSON.parse).catch(() => []);
+      if (tasks[0]?.status === "Fertig" && tasks[1]?.limitRetryStage === "claude-review" && tasks[1]?.status === "Fehler") break;
+    }
+    assert.equal(tasks[0]?.status, "Fertig");
+    assert.equal(tasks[1]?.status, "Fehler");
+    assert.equal(tasks[1]?.limitResume, undefined);
+    await wait(2300);
+    for (const dir of projects) assert.equal(await readFile(path.join(dir, "calls"), "utf8"), "2");
+  } finally {
+    child.kill("SIGTERM");
+    await exited;
+    await rm(dir, { recursive: true, force: true });
+  }
+});

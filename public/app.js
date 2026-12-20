@@ -1,4 +1,3 @@
-const solarMotion=import('/solar-motion.js');
 const tasks = document.querySelector('#tasks'); const template = document.querySelector('#card');
 const pilotChatDrafts = new Map();
 const advisorSelections = new Map();
@@ -863,6 +862,11 @@ let availablePilot;
 let pilotUsageStatus;
 let startQueuedOnLoad = true;
 const quotaResetDate = new Intl.DateTimeFormat('de-DE', { day: 'numeric', month: 'numeric' });
+function usageAge(observedAt) {
+  const minutes = Math.floor((Date.now() - observedAt) / 60_000);
+  if (minutes < 1) return 'Stand gerade eben';
+  return minutes < 60 ? `Stand vor ${minutes} Min.` : `Stand vor ${Math.floor(minutes / 60)} Std.`;
+}
 function applyPetalUsage(circle) {
   const isCodex = ['chatgpt', 'codex'].includes(circle.dataset.actor);
   const model = circle.dataset.model;
@@ -897,13 +901,13 @@ function applyPetalUsage(circle) {
   const details = applicable.map(window => [
     window.label,
     Number.isFinite(window.remaining) ? `${window.remaining} % übrig` : 'Restwert unbekannt',
-    window.resetsAt ? `Reset ${dates.format(window.resetsAt)}` : ''
+    window.resetsAt ? `Reset ${dates.format(window.resetsAt)}` : '',
+    Number.isFinite(window.observedAt) ? usageAge(window.observedAt) : ''
   ].filter(Boolean).join(' · '));
-  const observed = Math.max(...applicable.map(window => window.observedAt));
-  if (Number.isFinite(observed)) details.push(`Stand ${dates.format(observed)}`);
   for (const label of ['5 Stunden', '7 Tage']) {
     if (!applicable.some(window => window.label === label)) details.push(`${label} · Restwert unbekannt`);
   }
+  if (!isCodex && circle.dataset.api !== 'true' && pilotUsageStatus?.claudeReason) details.push(pilotUsageStatus.claudeReason);
   const description = details;
   circle.title = [circle.dataset.label, ...description].join('\n');
   circle.setAttribute('aria-label', [circle.dataset.label, ...description,
@@ -1673,7 +1677,7 @@ async function draw() {
       start.disabled = true;
       try {
         if (['Gestoppt','Fehler'].includes(task.status)) {
-          await request('/api/tasks/'+task.id+'/resume',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({message:'Setze genau beim unterbrochenen Arbeitsschritt fort.'})});
+          await request('/api/tasks/'+task.id+'/resume',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({message:'Setze am unterbrochenen Arbeitsschritt fort. Prüfe den gespeicherten Stand und die offenen Prüfungen.'})});
         } else await request('/api/tasks/'+task.id+'/run',{method:'POST'});
         await draw();
       }

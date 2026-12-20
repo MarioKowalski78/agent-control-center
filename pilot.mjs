@@ -7,7 +7,7 @@ import { existsSync } from "node:fs";
 import { link, lstat, mkdir, readFile, realpath, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
-import { readClaudeTerminalUsage, readCodexRateLimits } from "./pilot-usage.mjs";
+import { claudeSetupTokenReason, readClaudeTerminalUsage, readCodexRateLimits } from "./pilot-usage.mjs";
 import { isClaudeAboToken } from "./claude-abo.mjs";
 import { codexApiConfig, modelEnvironment } from "./manual-models.mjs";
 
@@ -173,6 +173,8 @@ export async function pilotCodexUsage(cli) {
 export async function pilotClaudeUsage(cli) {
   const signal = AbortSignal.timeout(14_000);
   const env = await subscriptionEnvironment(process.env, cli, false, signal);
+  // A setup-token is limited to inference, so /usage can never show its plan limits.
+  if (env.CLAUDE_CODE_OAUTH_TOKEN) return { windows: [], reason: claudeSetupTokenReason };
   await ensureSubscription(cli, false, env, signal);
   return readClaudeTerminalUsage(cli.bin, env);
 }

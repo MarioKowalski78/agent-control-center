@@ -3,7 +3,21 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { transitionStatus, adviceFinding, canHandOff, createPilot, maxPlanRounds, pilotConnectionStatus, pilotFailure, pilotTransport, writePilotNote } from "../pilot.mjs";
+import { transitionStatus, adviceFinding, canHandOff, createPilot, maxPlanRounds, pilotConnectionStatus, pilotFailure, pilotTransport, subscriptionEnvironment, writePilotNote } from "../pilot.mjs";
+
+test("Claude-Aufrufe verwenden ausschließlich den gemeinsamen Abo-Token", async () => {
+  const token = "sk-ant-oat01-" + "a".repeat(32);
+  const env = await subscriptionEnvironment({
+    PATH: "/bin", ANTHROPIC_API_KEY: "test-api", ANTHROPIC_AUTH_TOKEN: "test-auth",
+    CLAUDE_CODE_OAUTH_TOKEN: "old-token", CLAUDE_CODE_USE_BEDROCK: "1"
+  }, { readAboToken: async () => token }, false);
+  assert.equal(env.CLAUDE_CODE_OAUTH_TOKEN, token);
+  assert.equal(env.ANTHROPIC_API_KEY, undefined);
+  assert.equal(env.ANTHROPIC_AUTH_TOKEN, undefined);
+  assert.equal(env.CLAUDE_CODE_USE_BEDROCK, undefined);
+  assert.equal(env.PATH, "/bin");
+  assert.equal(pilotFailure("There's an issue with the selected model").kind, "model");
+});
 
 const taskFixture = () => ({ id: "pilot", title: "Test", description: "Vollständiger Auftrag", projectPath: "/test", discussion: [] });
 
@@ -1214,6 +1228,8 @@ test("quota timestamp, quota without timestamp and authentication failures are d
   assert.equal(new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Berlin", timeStyle: "short" }).format(new Date(limit.retryAt)), "18:40");
   assert.deepEqual(pilotFailure("429 rate_limit_error"), { kind: "limit", message: "Nutzungslimit erreicht.", retryAt: null });
   assert.equal(pilotFailure("401 authentication_error").kind, "auth");
+  assert.equal(pilotFailure("Failed to authenticate: OAuth session expired and could not be refreshed").kind, "auth");
+  assert.equal(pilotFailure("HTTP 403").kind, "auth");
 });
 
 test("all four roles use subscription logins and exclude API credentials", async () => {

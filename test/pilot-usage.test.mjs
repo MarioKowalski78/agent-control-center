@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { pilotClaudeUsage } from "../pilot.mjs";
 import { claudeUsageFromTerminal, createPilotUsage, readCodexRateLimits } from "../pilot-usage.mjs";
 
 const limit = { limitId: "codex",
@@ -94,4 +95,65 @@ test("a shared Claude limit survives a service restart and clears at the reporte
   assert.equal(claude[0].label, "5 Stunden");
   now = reset * 1000;
   assert.deepEqual((await reopened.read()).claude, []);
+});
+
+// Shape observed from Claude Code 2.1.340 with a setup-token; reset times are epoch seconds.
+const streamedLimit = { status: "allowed", resetsAt: 1797770400, rateLimitType: "five_hour", overageStatus: "rejected",
+  overageDisabledReason: "org_level_disabled", isUsingOverage: false, unifiedWindows: {
+    five_hour: { utilization: 0.19, resetsAt: 1797770400, status: "allowed" },
+    seven_day: { utilization: 0.16, resetsAt: 1798236000, status: "allowed" } } };
+const streamedAt = Date.parse("2026-12-20T11:13:50Z");
+
+test("a streamed Claude event fills both windows and keeps each value until its own reset", async () => {
+  let now = streamedAt;
+  let saves = 0;
+  const usage = createPilotUsage(async () => null, () => now, { onClaudeChange: () => { saves++; } });
+  usage.recordClaude("claude-sonnet-5-5", streamedLimit);
+  assert.equal(saves, 1, "one event is stored once");
+  const first = await usage.read();
+  assert.deepEqual(first.claude, [
+    { bucket: "five_hour", model: null, label: "5 Stunden", remaining: 81, resetsAt: 1797770400000, observedAt: streamedAt },
+    { bucket: "seven_day", model: null, label: "7 Tage", remaining: 84, resetsAt: 1798236000000, observedAt: streamedAt }
+  ]);
+  assert.equal(first.claudeReason, null);
+  now += 60 * 60_000;
+  usage.recordClaude("claude-sonnet-5-5", { status: "allowed", rateLimitType: "five_hour", resetsAt: 1797770400 });
+  assert.deepEqual((await usage.read()).claude, first.claude, "an event without a percentage keeps the older measurement and its time");
+  now = 1797770400000;
+  const later = await usage.read();
+  assert.deepEqual(later.claude.map(window => window.bucket), ["seven_day"]);
+  assert.match(later.claudeReason, /nächsten Claude-Lauf/);
+  now = 1798236000000;
+  assert.deepEqual((await usage.read()).claude, []);
+});
+
+test("streamed windows respect rejection, implausible values and model-specific limits", async () => {
+  const usage = createPilotUsage(async () => null, () => streamedAt);
+  usage.recordClaude("claude-sonnet-5-5", { status: "rejected", rateLimitType: "five_hour", resetsAt: 1797770400, unifiedWindows: {
+    five_hour: { resetsAt: 1797770400, status: "rejected" },
+    seven_day: { utilization: 16, resetsAt: 1798236000, status: "allowed" },
+    seven_day_sonnet: { utilization: 0.5, resetsAt: 1798236000, status: "allowed" },
+    seven_day_opus: { utilization: 0.9, resetsAt: 1798236000, status: "allowed" },
+    unexpected: { utilization: 0.1 }, seven_day_empty: null } });
+  const { claude } = await usage.read();
+  assert.deepEqual(claude.map(window => [window.bucket, window.model, window.remaining]), [
+    ["five_hour", null, 0], ["seven_day", null, null],
+    ["claude-sonnet-5-5:seven_day_sonnet", "claude-sonnet-5-5", 50]]);
+});
+
+test("a setup-token skips the terminal query and explains the missing value", async () => {
+  const cli = { bin: "/nonexistent/claude", readAboToken: async () => "sk-ant-oat01-" + "x".repeat(24) };
+  const result = await pilotClaudeUsage(cli);
+  assert.deepEqual(result.windows, []);
+  const usage = createPilotUsage(async () => null, () => streamedAt, { readClaude: () => pilotClaudeUsage(cli) });
+  assert.match((await usage.read()).claudeReason, /Setup-Token.*nächsten Claude-Lauf/);
+  usage.recordClaude("claude-sonnet-5-5", streamedLimit);
+  assert.equal((await usage.read()).claudeReason, null);
+});
+
+test("a failed Claude query reports a safe reason", async () => {
+  const usage = createPilotUsage(async () => null, () => streamedAt, { readClaude: async () => { throw new Error("Command failed: /private/path"); } });
+  const { claudeReason } = await usage.read();
+  assert.match(claudeReason, /nicht abgerufen/);
+  assert.doesNotMatch(claudeReason, /private/);
 });

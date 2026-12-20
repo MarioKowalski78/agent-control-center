@@ -613,7 +613,7 @@ main { position: relative; z-index: 1; padding: 8px clamp(12px, 2vw, 36px) 12px;
 
 /* Originaler ausfahrbarer Leitstand */
 @media (min-width: 800px) {
-  main { width: min(100%, 160dvh); height: 100dvh; display:flex; flex-direction:column; padding: 8px 12px 12px; }
+  main { width: min(100%, 160dvh); margin-inline:auto; height: 100dvh; display:flex; flex-direction:column; padding: 8px 12px 12px; }
   .mission-deck { display:block; position:relative; flex:none; }
   .mission-scene { container-type:inline-size; width:100%; }
   .mission-scene .solar-system {

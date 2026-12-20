@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 const maxAge = { codex: 2 * 60_000, claude: 15 * 60_000 };
 const execFileAsync = promisify(execFile);
 const claudeUsageTool = fileURLToPath(new URL("./tools/claude-usage.py", import.meta.url));
+export const claudeSetupTokenReason = "Das Setup-Token liefert über /usage keine Abo-Limits. Der Wert kommt mit dem nächsten Claude-Lauf.";
 const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 function resetTime(value) {
@@ -104,12 +105,31 @@ export async function readClaudeTerminalUsage(bin, env) {
   return claudeUsageFromTerminal(stdout);
 }
 
+// Claude Code reports every window in unifiedWindows; older versions put one utilization on the event itself.
+function claudeLimitWindows(model, info) {
+  const unified = Object.entries(info?.unifiedWindows || {}).flatMap(([rateLimitType, window]) => {
+    if (!window || typeof window !== "object") return [];
+    const family = /^seven_day_(\w+)$/.exec(rateLimitType)?.[1];
+    if (family ? !String(model || "").toLowerCase().includes(family) : !/^(five_hour|seven_day)$/.test(rateLimitType)) return [];
+    return [{ status: "allowed", ...window, rateLimitType }];
+  });
+  if (!unified.length) return [info];
+  const own = unified.find(window => window.rateLimitType === info.rateLimitType);
+  if (own) {
+    own.status = info.status;
+    own.utilization ??= info.utilization;
+    own.resetsAt ??= info.resetsAt;
+  } else if (info.rateLimitType || info.status === "rejected") unified.unshift(info);
+  return unified;
+}
+
 export function createPilotUsage(readCodex, now = Date.now, { initialClaude = [], onClaudeChange, readClaude } = {}) {
   let codex = [];
   let queriedAt = -Infinity;
   let refreshing;
   let claudeQueriedAt = -Infinity;
   let refreshingClaude;
+  let claudeReason = null;
   const cached = Array.isArray(initialClaude) ? initialClaude : [];
   const claude = new Map(cached.filter(window => window &&
     typeof window.bucket === "string" && typeof window.label === "string" &&
@@ -119,7 +139,13 @@ export function createPilotUsage(readCodex, now = Date.now, { initialClaude = []
     Number.isFinite(window.observedAt) && window.observedAt <= now()).map(window => [window.bucket, window]));
 
   function recordClaude(model, info) {
-    if (!["allowed", "allowed_warning", "rejected"].includes(info?.status)) return;
+    let changed = false;
+    for (const window of claudeLimitWindows(model, info)) changed = recordClaudeWindow(model, window) || changed;
+    if (changed) onClaudeChange?.([...claude.values()]);
+  }
+
+  function recordClaudeWindow(model, info) {
+    if (!["allowed", "allowed_warning", "rejected"].includes(info?.status)) return false;
     const type = typeof info.rateLimitType === "string" ? info.rateLimitType : "";
     const typed = /^(five_hour|seven_day)$/i.test(type);
     const bucket = typed ? type.toLowerCase() : `${model || "claude"}:${type || "session"}`;
@@ -129,11 +155,11 @@ export function createPilotUsage(readCodex, now = Date.now, { initialClaude = []
         ? Math.round((1 - info.utilization) * 100) : null;
     const previous = claude.get(bucket);
     if (remaining === null && previous?.remaining > 0 && (!reset || previous.resetsAt === reset) &&
-      (!previous.resetsAt || previous.resetsAt > now()) && now() - previous.observedAt <= maxAge.claude) return;
+      (previous.resetsAt ? previous.resetsAt > now() : now() - previous.observedAt <= maxAge.claude)) return false;
     const label = /^five_hour/.test(type) ? "5 Stunden" : /^seven_day/.test(type) ? "7 Tage" : "Letzte Limitmeldung";
     const resetsAt = reset || (previous?.resetsAt > now() ? previous.resetsAt : null);
     claude.set(bucket, { bucket, model: typed ? null : model || null, label, remaining, resetsAt, observedAt: now() });
-    onClaudeChange?.([...claude.values()]);
+    return true;
   }
 
   async function read() {
@@ -145,19 +171,26 @@ export function createPilotUsage(readCodex, now = Date.now, { initialClaude = []
     }
     if (readClaude && !refreshingClaude && now() - claudeQueriedAt >= 3 * 60_000) {
       claudeQueriedAt = now();
-      refreshingClaude = Promise.resolve().then(readClaude).then(windows => {
-        for (const window of windows || []) recordClaude(null, window);
-      }).catch(() => {}).finally(() => { refreshingClaude = null; });
+      refreshingClaude = Promise.resolve().then(readClaude).then(result => {
+        const windows = Array.isArray(result) ? result : result?.windows || [];
+        for (const window of windows) recordClaude(null, window);
+        claudeReason = result?.reason || (windows.length ? null : "Claude Code hat über /usage keine Abo-Limits angezeigt.");
+      }).catch(error => {
+        claudeReason = error?.failure?.message || "Der Claude-Verbrauch konnte nicht abgerufen werden.";
+      }).finally(() => { refreshingClaude = null; });
     }
     await Promise.all([refreshing, refreshingClaude]);
     const timestamp = now();
     const fresh = (window, provider) => {
       if (window.resetsAt && window.resetsAt <= timestamp) return false;
-      if (provider === "claude" && window.remaining === 0 && window.resetsAt) return true;
+      // A Claude measurement stays visible with its age until its window resets.
+      if (provider === "claude" && window.resetsAt) return true;
       return timestamp - window.observedAt <= maxAge[provider];
     };
     for (const [bucket, window] of claude) if (!fresh(window, "claude")) claude.delete(bucket);
-    return { codex: codex.filter(window => fresh(window, "codex")), claude: [...claude.values()] };
+    const complete = ["five_hour", "seven_day"].every(bucket => Number.isFinite(claude.get(bucket)?.remaining));
+    return { codex: codex.filter(window => fresh(window, "codex")), claude: [...claude.values()],
+      claudeReason: complete ? null : claudeReason || "Der Wert kommt mit dem nächsten Claude-Lauf." };
   }
 
   return { read, recordClaude };

@@ -1270,11 +1270,19 @@ async function startLegacyRun(task, stage) {
     }
   };
   const onData = (stream) => (chunk) => { noteOutput(stream === "System" ? "stderr" : "stdout", chunk); pushLog(task, `${role} ${stream}`, chunk.toString()); };
-  let buffer = "", report = "", errors = "", providerMessage = "";
+  let buffer = "", report = "", errors = "", providerMessage = "", rejectedReset = null, providerError = false;
   function eventLine(line) {
     let event;
     try { event = JSON.parse(line); } catch { return; }
-    if (role === "Claude" && event.type === "rate_limit_event") pilotUsage.recordClaude(usedModel, event.rate_limit_info);
+    if (role === "Claude" && event.type === "rate_limit_event") {
+      pilotUsage.recordClaude(usedModel, event.rate_limit_info);
+      const info = event.rate_limit_info;
+      if (info?.status === "rejected" && Number.isFinite(info.resetsAt)) rejectedReset = info.resetsAt * 1000;
+    }
+    if (event.api_error_params?.rate_limit_info?.status === "rejected") {
+      const seconds = event.api_error_params.rate_limit_info.resetsAt;
+      if (Number.isFinite(seconds)) rejectedReset = seconds * 1000;
+    }
     const item = event.item;
     if (event.type === "stream_event") {
       const streamEvent = event.event;
@@ -1288,6 +1296,7 @@ async function startLegacyRun(task, stage) {
       }
     }
     if (event.type === "assistant") {
+      providerError ||= event.is_api_error_message === true;
       for (const block of event.message?.content || []) {
         if (block.type === "text") {
           if (/hit your .*limit|rate.limit|usage.limit|quota.exceeded|authentication_error/i.test(block.text || "")) providerMessage = block.text.slice(-4000);
@@ -1299,7 +1308,11 @@ async function startLegacyRun(task, stage) {
           addActivity(activity); pushLog(task, role, activity);
         }
       }
-    } else if (event.type === "result") report = event.result || "";
+    } else if (event.type === "result") {
+      report = event.result || "";
+      providerError ||= event.is_error === true || /^error/.test(event.subtype || "");
+      if (providerError && Array.isArray(event.errors)) errors = [errors, ...event.errors].filter(Boolean).join("\n");
+    }
     else if (item?.type === "agent_message" && event.type === "item.completed") {
       report = item.text;
       pushLog(task, role, report);
@@ -1345,7 +1358,8 @@ async function startLegacyRun(task, stage) {
     task.lastRunInfo = task.runInfo;
     task.runInfo = null;
     if (buffer) eventLine(buffer);
-    const failure = [errors, providerMessage].filter(Boolean).join("\n");
+    const failedCode = code !== 0 || providerError || Boolean(rejectedReset);
+    const failure = [errors, providerMessage, failedCode ? report : "", rejectedReset ? "rate_limit" : ""].filter(Boolean).join("\n");
     if (report && !task.logs.slice(-3).some(entry => entry.role === role && entry.text === report)) pushLog(task, role, report);
     let next;
     const supervisorFailure = endReason === "process-missing" || endReason === "close-timeout";
@@ -1357,10 +1371,13 @@ async function startLegacyRun(task, stage) {
         : `Der ${role}-Prozess (PID ${child.pid || "unbekannt"}) ist verschwunden, ohne dass Node ein Exit-Ereignis gemeldet hat. Ursache und letzter Lebensstatus stehen im Laufprotokoll.`);
     }
     else if (child.stopRequested || task.stopRequested || signal) task.status = "Gestoppt";
-    else if (code !== 0) {
+    else if (failedCode) {
       task.status = "Fehler";
       task.resumeStage = stage;
-      const classified = pilotFailure(failure);
+      const classified = pilotFailure(failure, rejectedReset && rejectedReset <= 8.64e15 ? new Date(rejectedReset).toISOString() : null);
+      if (classified.kind === "limit" && classified.retryAt && task.limitRetryStage !== stage) {
+        task.limitResume = { stage, at: classified.retryAt };
+      }
       const reset = classified.retryAt ? ` Erneut verfügbar ab ${new Intl.DateTimeFormat("de-DE", { timeZone: "Europe/Berlin", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(classified.retryAt))} Uhr (Europe/Berlin).` : "";
       pushLog(task, "System", classified.kind === "limit" ? `${role}: Nutzungslimit erreicht.${reset}` : failure || "Agent abgebrochen.");
       if (role === "Codex" && /usage.limit|rate.limit|insufficient_quota|quota.exceeded/i.test(failure)) next = "deepseek-implement";
@@ -1430,7 +1447,11 @@ async function startLegacyRun(task, stage) {
       }
       next = role === "Claude" ? (stage === "claude-plan" ? "codex-plan-review" : "codex-implement") : "claude-review";
     }
-    const interrupted = supervisorFailure || child.stopRequested || task.stopRequested || signal || code !== 0;
+    if (!failedCode && !supervisorFailure && !child.stopRequested) {
+      delete task.limitResume;
+      delete task.limitRetryStage;
+    }
+    const interrupted = supervisorFailure || child.stopRequested || task.stopRequested || signal || failedCode;
     (task.reports ??= []).push({
       at: new Date().toISOString(), stage, role, model:usedModel, effort:usedEffort,
       text: interrupted ? (pilotFailure(failure).kind === "limit" ? `${role}: Nutzungslimit erreicht. Der Schritt kann fortgesetzt werden.` : `Der Lauf wurde ${child.stopRequested || signal ? "gestoppt" : "mit einem Fehler beendet"}. Ein vollständiger Abschlussbericht fehlt. Diagnose: ${task.lastRunInfo?.traceFile || "kein Laufprotokoll"}.`) :
@@ -1720,6 +1741,25 @@ const deferredActions = setInterval(async () => {
       }
       if (task.statusCheckQueuedAt && taskCache.find(entry => entry.id === task.id)?.statusCheckQueuedAt === task.statusCheckQueuedAt && !projectBusy(task)) {
         await checkTaskStatus(task, tasks);
+        continue;
+      }
+      if (!task.pilot && task.status === "Fehler" && task.limitResume &&
+          Date.parse(task.limitResume.at) <= Date.now() && !projectBusy(task)) {
+        const { stage } = task.limitResume;
+        delete task.limitResume;
+        task.limitRetryStage = stage;
+        task.resumeNote = "Das gemeldete Nutzungslimit ist zurückgesetzt. Setze den gespeicherten Schritt fort und prüfe den aktuellen Arbeitsstand.";
+        pushLog(task, "System", `Einmalige Fortsetzung nach Nutzungslimit bei ${stage}.`);
+        await persistTask(task);
+        try {
+          await startRun(task, stage);
+          await persistTask(task);
+        } catch (error) {
+          task.status = "Fehler";
+          task.resumeStage = stage;
+          pushLog(task, "System", `Fortsetzung konnte nicht starten: ${error.message}`);
+          await persistTask(task);
+        }
         continue;
       }
       const state = task.pilot;
@@ -2392,6 +2432,8 @@ const server = http.createServer(async (req, res) => {
       const stage = task.resumeStage || task.activeStage || task.lastStage;
       if (!stage) return send(res, 409, { error: "Der letzte Arbeitsschritt ist nicht gespeichert." });
       delete task.resumeStage;
+      delete task.limitResume;
+      delete task.limitRetryStage;
       const input = await body(req);
       task.resumeNote = input.message?.trim() || "Setze am unterbrochenen Arbeitsschritt fort. Prüfe zuerst den letzten gespeicherten Stand.";
       task.discussion ??= [];
