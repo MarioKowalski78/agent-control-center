@@ -459,8 +459,12 @@ function advance(state, answer) {
       }
     }
     else if (mark === "BLOCKIERT") {
-      transitionStatus(state, "paused");
-      state.failure = { kind: "tests", message: "Die unabhängige Prüfung hat einen fehlenden Pflichtnachweis dokumentiert.", retryAt: null };
+      // A missing test is work for the implementer. Preserve the review as
+      // feedback and return to implementation to find and verify a test path.
+      transitionPhase(state, "implementation");
+      state.testRequests = [];
+      state.testTurnRuns = 0;
+      delete state.failure;
     } else if (mark === "ENTSCHEIDUNG") transitionStatus(state, "decision");
     else pauseForReview(state, "Die Codeprüfung hat kein eindeutiges Ergebnis geliefert. Der Prüfbefund ist gespeichert.");
   }
@@ -548,7 +552,7 @@ function promptFor(task, state, clarifications, availableTests, serviceStatus, t
     `Du arbeitest als ${pilotNames[pilotActor(state)]} im Agent Control Center. ${instructions[state.phase]}`,
     ["plan", "planReview"].includes(state.phase) && planReportGuidance,
     reportBriefGuidance,
-    "Arbeite lösungsorientiert. Bei einem Hindernis prüfe die Ursache einmal, wähle selbständig einen konkreten zulässigen Ersatzweg und nutze ihn, wenn er die Anforderung belegt. Führe unabhängige Teile weiter aus. Gib einen ungelösten Punkt erst nach Prüfung der verfügbaren Alternativen zurück und nenne dann, was konkret fehlt. Wiederhole einen Versuch nur, wenn sich eine dafür relevante Voraussetzung geändert hat.",
+    "Der Auftrag hat Vorrang. Identifiziere und behebe das Problem und teste das Ergebnis am geforderten System. Im freigegebenen Testsystem darfst du Dienste, Testdaten und Testwerkzeuge für den Auftrag ändern. Dokumentiere Änderungen und räume temporäre Ressourcen auf. Wähle selbst einen verfügbaren Browserweg, einschließlich Chrome DevTools MCP oder Docker Playwright. Prüfe Werkzeuge im aktuellen Lauf und richte einen fehlenden Testweg im freigegebenen Bereich selbst ein. Bei einem Fehlschlag untersuche die Ursache, korrigiere und teste erneut. Erledige unabhängige Schritte weiter. Melde Erfolg erst mit belegtem Ergebnis. Bei einem echten externen Hindernis benenne die konkret fehlende Voraussetzung; frage nur, wenn eine Entscheidung oder neue Berechtigung tatsächlich nötig ist.",
     "Prüfe die Gleichwertigkeit eines Tests pro Pflichtfall anhand von Prüfling und Quellstand, Ausgangszustand, Aktion und Reihenfolge, Beobachtung und Soll-Ergebnis. Wenn der Auftrag die Methode freilässt, wähle selbst einen verfügbaren Weg mit denselben Nachweisen. Beispielsweise kann ein automatisierter Browser dieselben UI- und Netzwerkereignisse belegen wie eine manuelle Browserprüfung. Ein Ersatz, der nur einen Teil belegt, zählt genau für diesen Teil. Eine vorgeschriebene Umgebung und ein beobachtbares Verhalten bleiben verbindlich.",
     testCommands && (Object.keys(testCommands).length
       ? `Eingerichtete Docker-Testbefehle für dieses Projekt: ${Object.entries(testCommands).map(([name, command]) => `${name} = ${command}`).join(", ")}.`

@@ -14,7 +14,7 @@ const interact = ['click', 'drag', 'emulate', 'evaluate_script', 'fill', 'fill_f
   'performance_stop_trace', 'performance_analyze_insight', 'lighthouse_audit'];
 
 export function browserMcp(phase = 'inspect') {
-  const tools = phase === 'implementation' ? [...inspect, ...interact] : [...inspect];
+  const tools = ['implementation', 'verification'].includes(phase) ? [...inspect, ...interact] : [...inspect];
   const args = [entry, '--headless', '--isolated', '--no-usage-statistics', '--no-performance-crux'];
   const command = process.execPath;
   const config = { mcpServers: { 'chrome-devtools': { command, args } } };

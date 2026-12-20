@@ -900,7 +900,7 @@ function stagePrompt(task, stage) {
   };
   const format = "Schreibe für den Projektleiter in einfacher, klarer deutscher Sprache. Erkläre unvermeidbare Fachbegriffe kurz. Nach dem vorgeschriebenen Statuswort folgt ein kurzer, eigenständig verständlicher Bericht. Planung: Was habe ich festgestellt, welchen Schritt schlage ich vor und warum? Umsetzung: Was habe ich tatsächlich gebaut, wie geprüft und was bleibt offen? Prüfung: Was ist belegt und wie geht es weiter? Trenne durch kurze Absätze. Bei Varianten gilt das Entscheidungsformat.";
   const instruction = stages[stage === "codex-escalated" ? "codex-implement" : stage];
-  const prompt = `${policy}\n\n${roleContract}\n\n${title}\n\n${prior}\n\nAktuelle Phase: ${instruction}\n${format}\n${reportBriefGuidance}\nMaximal 300 Wörter. Beschränke Dateizugriffe, Befehlsausgabe und Tests auf den konkreten Schritt.`;
+  const prompt = `Arbeite bis zum belegten Ergebnis. Prüfe verfügbare Werkzeuge selbst. Im freigegebenen Testsystem darfst du für den Auftrag Änderungen dokumentieren, Fehler beheben und erneut testen. Nutze selbständig einen verfügbaren Browserweg. Erledige unabhängige Schritte weiter. Frage nur bei einer tatsächlich fehlenden Berechtigung oder notwendigen Nutzerentscheidung.\n\n${policy}\n\n${roleContract}\n\n${title}\n\n${prior}\n\nAktuelle Phase: ${instruction}\n${format}\n${reportBriefGuidance}\nMaximal 300 Wörter. Beschränke Dateizugriffe, Befehlsausgabe und Tests auf den konkreten Schritt.`;
   const fits = text => text.length <= maxAdvisorPromptChars && Buffer.byteLength(text) <= maxAdvisorPromptBytes;
   const tooLarge = text => Object.assign(new Error(`Der vollständige Pflichtkontext ist zu groß (${text.length} Zeichen, ${Buffer.byteLength(text)} Bytes; erlaubt sind ${maxAdvisorPromptChars} Zeichen und ${maxAdvisorPromptBytes} Bytes). Bitte den Plan in kleinere Schritte teilen.`), { code: "context" });
   if ((stage === "codex-implement" || isPlanReview) && !fits(prompt)) throw tooLarge(prompt);
@@ -1391,6 +1391,10 @@ async function startLegacyRun(task, stage) {
       task.pendingDecisionStage = stage;
       task.status = "Entscheidung nötig";
       task.handoff = report.slice(0, 4000);
+    } else if (/^BLOCKIERT\b/i.test(report) && task.approvedPlanAt && ["codex-implement", "codex-escalated", "claude-review"].includes(stage)) {
+      task.handoff = report.slice(0, 4000);
+      pushLog(task, "System", "Offener Befund geht zur Behebung und erneuten Prüfung an die Umsetzung.");
+      next = "codex-implement";
     } else if (!report || /^BLOCKIERT\b/i.test(report)) task.status = "Blockiert";
     else if (["codex-plan-review", "codex-plan-confirm"].includes(stage)) {
       task.planDebate ??= [];
