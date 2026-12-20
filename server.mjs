@@ -2499,7 +2499,7 @@ const server = http.createServer(async (req, res) => {
         await persistTask(task);
         return send(res, 200, task);
       }
-      const stage = task.resumeStage || task.activeStage || task.lastStage;
+      const stage = input.stage === "codex-implement" && task.approvedPlanAt && task.approvedPlan ? "codex-implement" : task.resumeStage || task.activeStage || task.lastStage;
       if (!stage) return send(res, 409, { error: "Der letzte Arbeitsschritt ist nicht gespeichert." });
       delete task.resumeStage;
       delete task.limitResume;
