@@ -11,7 +11,7 @@ import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import crypto from "node:crypto";
 import { isDeepStrictEqual, promisify } from "node:util";
-import { adviceFinding, canHandOff, createPilot, maxPlanRounds, mayConfirmPilotPlan, pilotClaudeUsage, pilotCodexUsage, pilotConnections, pilotConnectionStatus, pilotFailure, pilotRoles, pilotTransport, reportBriefGuidance, subscriptionEnvironment, transitionStatus, writePilotNote } from "./pilot.mjs";
+import { adviceFinding, canHandOff, createPilot, failureGuidance, maxPlanRounds, mayConfirmPilotPlan, pilotClaudeUsage, pilotCodexUsage, pilotConnections, pilotConnectionStatus, pilotFailure, pilotRoles, pilotTransport, reportBriefGuidance, subscriptionEnvironment, transitionStatus, writePilotNote } from "./pilot.mjs";
 import { createPilotUsage } from "./pilot-usage.mjs";
 import { createDockerTests } from "./docker-tests.mjs";
 import { checksumProject } from "./tools/source-checksum.mjs";
@@ -1215,6 +1215,7 @@ async function startRun(task, stage) {
   }
 }
 async function startLegacyRun(task, stage) {
+  delete task.failureAdvice;
   if (/implement|fix|escalated/.test(stage) && !liveChanges.has(task.id)) await beginLiveChanges(task);
   if (liveChanges.has(task.id)) startLiveChangePolling(task.id);
   const { bin, args, role, env, effort, connection } = commandFor(task, stage);
@@ -1376,6 +1377,7 @@ async function startLegacyRun(task, stage) {
       task.status = "Fehler";
       task.resumeStage = stage;
       const classified = pilotFailure(failure, rejectedReset && rejectedReset <= 8.64e15 ? new Date(rejectedReset).toISOString() : null);
+      task.failureAdvice = { message: classified.message, suggestion: failureGuidance(classified), at: new Date().toISOString() };
       if (classified.kind === "limit" && classified.retryAt && task.limitRetryStage !== stage) {
         task.limitResume = { stage, at: classified.retryAt };
       }
@@ -1721,6 +1723,14 @@ const pilot = createPilot({
 await init();
 if (existsSync(settingsFile)) Object.assign(settings, JSON.parse(await readFile(settingsFile,"utf8")));
 const startupTasks = await load();
+for (const task of startupTasks) {
+  if (task.pilot || task.status !== "Fehler" || task.resumeStage !== "claude-review" || task.failureAdvice) continue;
+  const recent = (task.logs || []).slice(-4).map(entry => entry.text || "").join("\n");
+  if (!/was read as a value of --allowedTools/i.test(recent)) continue;
+  const failure = pilotFailure(recent);
+  task.failureAdvice = { message: failure.message, suggestion: "Die Argumentübergabe wurde korrigiert. Der gespeicherte Prüfschritt kann mit „Vorgang fortsetzen“ erneut gestartet werden.", at: new Date().toISOString() };
+  await persistTask(task);
+}
 for (const task of startupTasks) {
   if (task.pilot?.status !== "running") continue;
   transitionStatus(task.pilot, "paused");

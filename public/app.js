@@ -29,7 +29,7 @@ function pauseText(state) {
     : retry ? 'Manuell fortsetzen ab ' + retry
     : failure.kind === 'context' ? 'Teilschritt unten im Chat eingeben und „Schritt verkleinern und neu planen“ wählen.'
     : 'Manuell fortsetzen.';
-  return [labels[failure.kind] || 'Technischer Fehler', failure.message, next].join(' · ');
+  return [labels[failure.kind] || 'Technischer Fehler', failure.message, failure.suggestion || next].filter(Boolean).join(' · ');
 }
 
 function pilotProgress(task) {
@@ -710,7 +710,8 @@ function reportsFor(task) {
     } else if (run && entry.role === run.role) run.text = entry.text;
   }
   finish();
-  return [...history,...reports];
+  const advice = task.status === 'Fehler' && task.failureAdvice;
+  return [...history,...reports,...(advice ? [{ role:'System', at:advice.at, text:`${advice.message}\nLösungsvorschlag: ${advice.suggestion}` }] : [])];
 }
 function updateLiveFeed(feed, task) {
   feed.replaceChildren();
@@ -1492,7 +1493,7 @@ moonStop.onclick = async () => {
 
 function conversationSignature(task) {
   const decisions = (task.logs || []).filter(entry => entry.role === 'Deine Entscheidung');
-  return JSON.stringify([task.title,task.description,task.projectMemory || '',task.reports || [],decisions,task.discussion || [],task.discussionPending || null]);
+  return JSON.stringify([task.title,task.description,task.projectMemory || '',task.reports || [],decisions,task.discussion || [],task.discussionPending || null,task.failureAdvice || null,task.status]);
 }
 const clearAgent = document.querySelector('#clear-agent');
 let clearingAgent = false;

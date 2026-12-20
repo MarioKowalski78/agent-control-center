@@ -24,6 +24,7 @@ export function browserMcp(phase = 'inspect') {
     codexArgs: ['-c', `mcp_servers.chrome-devtools.command=${JSON.stringify(command)}`,
       '-c', `mcp_servers.chrome-devtools.args=${JSON.stringify(args)}`,
       '-c', `mcp_servers.chrome-devtools.enabled_tools=${JSON.stringify(tools)}`,
+      '-c', 'mcp_servers.chrome-devtools.default_tools_approval_mode="approve"',
       '-c', 'mcp_servers.chrome-devtools.startup_timeout_sec=30'],
     tools
   };
@@ -35,5 +36,6 @@ export function withBrowserMcp(args, provider, phase = 'inspect') {
     ? [...mcp.claudeArgs, '--allowedTools', mcp.claudeTools]
     : mcp.codexArgs;
   const at = args.includes('--') ? args.indexOf('--') : args.length - 1;
-  return [...args.slice(0, at), ...flags, ...args.slice(at)];
+  return [...args.slice(0, at), ...flags,
+    ...(provider === 'claude' && !args.includes('--') ? ['--'] : []), ...args.slice(at)];
 }

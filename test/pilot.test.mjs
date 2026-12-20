@@ -3,7 +3,16 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { transitionStatus, adviceFinding, canHandOff, createPilot, maxPlanRounds, pilotConnectionStatus, pilotFailure, pilotTransport, subscriptionEnvironment, writePilotNote } from "../pilot.mjs";
+import { transitionStatus, adviceFinding, canHandOff, createPilot, failureGuidance, maxPlanRounds, pilotConnectionStatus, pilotFailure, pilotTransport, subscriptionEnvironment, writePilotNote } from "../pilot.mjs";
+
+test("CLI and MCP approval failures have actionable guidance", () => {
+  const cli = pilotFailure('"Auftrag" was read as a value of --allowedTools, not as a prompt');
+  assert.equal(cli.kind, 'configuration');
+  assert.match(failureGuidance(cli), /Argumente/);
+  const approval = pilotFailure('MCP tool call cancelled: interactive approval is unavailable in exec mode');
+  assert.equal(approval.kind, 'permission');
+  assert.match(failureGuidance(approval), /MCP/);
+});
 
 test("Claude-Aufrufe verwenden ausschließlich den gemeinsamen Abo-Token", async () => {
   const token = "sk-ant-oat01-" + "a".repeat(32);

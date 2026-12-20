@@ -14,5 +14,9 @@ test('browser MCP is isolated and inspection excludes interaction tools', () => 
   assert.ok(browserMcp('implementation').tools.includes('click'));
   assert.ok(!browserMcp('implementation').tools.includes('upload_file'));
   assert.deepEqual(withBrowserMcp(['-p', '--', 'Frage'], 'claude').slice(-2), ['--', 'Frage']);
+  const legacy = withBrowserMcp(['-p', '--output-format', 'stream-json', 'Langer Auftrag'], 'claude');
+  assert.deepEqual(legacy.slice(-2), ['--', 'Langer Auftrag']);
+  assert.equal(legacy.filter(arg => arg === '--').length, 1);
+  assert.ok(inspect.codexArgs.includes('mcp_servers.chrome-devtools.default_tools_approval_mode="approve"'));
   assert.equal(withBrowserMcp(['exec', 'Auftrag'], 'codex').at(-1), 'Auftrag');
 });

@@ -55,6 +55,12 @@ export function pilotRoles(state, legacy = !state.roles) {
 }
 
 export function pilotFailure(text, retryAt = null) {
+  if (/was read as a value of --allowedTools|stopped before granting tools|unknown option|invalid MCP configuration/i.test(text)) {
+    return { kind: "configuration", message: "Der CLI-Start hat die Werkzeugkonfiguration abgewiesen.", retryAt: null };
+  }
+  if (/interactive approval is unavailable in exec mode|MCP tool call requires approval|user cancelled MCP tool call/i.test(text)) {
+    return { kind: "permission", message: "Die CLI konnte die MCP-Werkzeugfreigabe im Hintergrund nicht einholen.", retryAt: null };
+  }
   const match = /resets?\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s*\(([^)]+)\)/i.exec(text);
   if (!retryAt && match) {
     const [, hour, minute = "00", period, zone] = match;
@@ -87,6 +93,18 @@ export function pilotFailure(text, retryAt = null) {
     return { kind: "connection", message: "Der Modellserver ist nicht erreichbar. Prüfe Adresse und Serverstatus.", retryAt: null };
   }
   return { kind: "error", message: "Die Instanz hat keinen verwertbaren Abschluss geliefert.", retryAt: null };
+}
+
+export function failureGuidance(failure) {
+  switch (failure?.kind) {
+    case "configuration": return "CLI-Argumente und MCP-Konfiguration prüfen, den Dienst mit korrigierter Konfiguration neu laden und den gespeicherten Schritt fortsetzen.";
+    case "permission": return "Die Freigabe des betroffenen Werkzeugs für diese Rolle prüfen. Bei MCP die ausdrücklich erlaubten Werkzeuge konfigurieren und dann fortsetzen.";
+    case "limit": return failure.retryAt ? "Nach dem gemeldeten Reset fortsetzen." : "Kontingent prüfen und nach Verfügbarkeit fortsetzen.";
+    case "auth": return "Den Zugang des betroffenen Modells erneut anmelden und anschließend fortsetzen.";
+    case "model": return "Ein verfügbares Modell für die betroffene Rolle auswählen und fortsetzen.";
+    case "connection": return "Serveradresse und Erreichbarkeit prüfen, den Dienst wiederherstellen und fortsetzen.";
+    default: return "Das Laufprotokoll und die letzte CLI-Fehlermeldung prüfen, die Ursache beheben und den gespeicherten Schritt fortsetzen.";
+  }
 }
 
 function failed(failure) {
@@ -969,6 +987,7 @@ export function createPilot({ active, persist, isBusy, processAlive, selection, 
       transitionStatus(state, "paused");
       state.failure = controller.signal.aborted ? { kind: "stopped", message: "Arbeitsschritt gestoppt.", retryAt: null }
         : error?.failure || { kind: "error", message: "Die Verbindung zur Instanz wurde unterbrochen.", retryAt: null };
+      state.failure.suggestion ??= failureGuidance(state.failure);
       state.failure.actor = pilotActor(state);
       if (state.failure.kind === "limit" && !state.bridged && !controller.signal.aborted &&
           !(Date.parse(state.failure.retryAt) <= Date.now()) && takeOver(task, state)) {

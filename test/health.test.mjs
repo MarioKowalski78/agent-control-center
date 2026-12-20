@@ -960,3 +960,55 @@ if (!count || path.basename(process.cwd()) === "repeat") {
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("a saved Claude argument failure gets guidance and resumes only on request", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "acc-cli-repair-"));
+  const port = await freePort();
+  const mock = path.join(dir, "claude-mock");
+  const projects = ["success", "repeat"].map(name => path.join(dir, name));
+  for (const project of projects) await mkdir(project);
+  await writeFile(mock, `#!${process.execPath}
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+const index = args.indexOf('--');
+if (index < 0 || !args[index + 1]) process.exit(2);
+fs.appendFileSync('calls', '1');
+if (process.cwd().endsWith('repeat')) { console.error('"Auftrag" was read as a value of --allowedTools'); process.exit(1); }
+console.log(JSON.stringify({type:'result',result:'FERTIG\\nPrüfung abgeschlossen.'}));
+`, {mode:0o755});
+  await writeFile(path.join(dir, "tasks.json"), JSON.stringify(projects.map((projectPath, index) => ({
+    id:String(index), title:"Test", description:"Test", projectPath, status:"Fehler", resumeStage:"claude-review",
+    logs:[{role:"System",text:'"Auftrag" was read as a value of --allowedTools'}], reports:[], discussion:[]
+  }))));
+  const child = spawn(process.execPath, [path.join(project, "server.mjs")], {
+    env:{...process.env, ACC_DATA_DIR:dir, PORT:String(port), CLAUDE_BIN:mock}, stdio:"ignore"
+  });
+  const exited = new Promise(resolve => child.once("exit", resolve));
+  try {
+    let tasks = [];
+    for (let i=0; i<120; i++) {
+      await new Promise(resolve => setTimeout(resolve, 100));
+      tasks = await readFile(path.join(dir,"tasks.json"),"utf8").then(JSON.parse).catch(() => []);
+      if (tasks[0]?.failureAdvice && tasks[1]?.failureAdvice) break;
+    }
+    assert.match(tasks[0]?.failureAdvice?.suggestion || "", /fortsetzen/);
+    for (const project of projects) await assert.rejects(readFile(path.join(project,"calls")), {code:"ENOENT"});
+    const base = `http://127.0.0.1:${port}`;
+    for (let i=0; i<projects.length; i++) {
+      const response = await fetch(`${base}/api/tasks/${i}/resume`, {method:"POST",headers:{"content-type":"application/json"},body:"{}"});
+      assert.equal(response.status,202);
+    }
+    for (let i=0; i<120; i++) {
+      await new Promise(resolve => setTimeout(resolve, 100));
+      tasks = await readFile(path.join(dir,"tasks.json"),"utf8").then(JSON.parse).catch(() => []);
+      if (tasks[0]?.status === "Fertig" && tasks[1]?.failureAdvice && tasks[1]?.status === "Fehler") break;
+    }
+    assert.equal(tasks[0]?.status,"Fertig");
+    assert.equal(tasks[1]?.status,"Fehler");
+    assert.match(tasks[1]?.failureAdvice?.suggestion || "", /Argumente/);
+    await new Promise(resolve => setTimeout(resolve, 2300));
+    for (const project of projects) assert.equal(await readFile(path.join(project,"calls"),"utf8"),"1");
+  } finally {
+    child.kill("SIGTERM"); await exited; await rm(dir,{recursive:true,force:true});
+  }
+});
